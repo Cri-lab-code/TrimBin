@@ -1,4 +1,4 @@
-import { contextBridge, ipcRenderer } from 'electron';
+import { contextBridge, ipcRenderer, webUtils } from 'electron';
 import { CutTimelineData } from './cutParser';
 
 export interface AutoEditorInfo {
@@ -73,9 +73,22 @@ export interface TranscribeProgressData {
   step?: 'extracting' | 'transcribing' | 'completed' | 'error';
 }
 
+export interface FillerWordItem {
+  id: string;
+  word: string;
+  cleanWord: string;
+  start: number;
+  end: number;
+  duration: number;
+  tier: 'hesitation' | 'verbal';
+  segmentId: number;
+  confidence: number;
+}
+
 export interface TranscribeResult {
   success: boolean;
   segments: TranscriptSegment[];
+  fillerWords?: FillerWordItem[];
   fullText: string;
   language?: string;
   duration?: number;
@@ -133,7 +146,7 @@ export interface ElectronAPI {
   checkDependencies: (forceRefresh?: boolean) => Promise<DependencyStatus>;
   browseBinaryPath: (toolName: "autoEditor" | "whisper" | "ffmpeg") => Promise<string | null>;
   setBinaryPath: (payload: { tool: "autoEditor" | "whisper" | "ffmpeg"; binaryPath: string }) => Promise<DependencyStatus>;
-  analyzeAudioLevels: (filePath: string) => Promise<AudioLevelsAnalysis>;
+  analyzeAudioLevels: (filePath: string, paddingSec?: number) => Promise<AudioLevelsAnalysis>;
   extractFirstFrame: (filePath: string, timestampSec?: number) => Promise<string | null>;
   autoInstallDependencies: () => Promise<{ success: boolean; error?: string }>;
   onDependencyInstallLog: (callback: (log: string) => void) => () => void;
@@ -151,6 +164,7 @@ export interface ElectronAPI {
   openPath: (targetPath: string) => Promise<boolean>;
   openExternal: (url: string) => Promise<boolean>;
   showItemInFolder: (targetPath: string) => Promise<boolean>;
+  getPathForFile: (file: File) => string;
   getMediaUrl: (filePath: string) => string;
   onCommandOutput: (callback: (output: string) => void) => () => void;
   onCommandProgress: (callback: (progress: number) => void) => () => void;
@@ -175,8 +189,8 @@ contextBridge.exposeInMainWorld('electron', {
     return ipcRenderer.invoke("extract-first-frame", filePath, timestampSec);
   },
 
-  analyzeAudioLevels: (filePath: string): Promise<AudioLevelsAnalysis> => {
-    return ipcRenderer.invoke("analyze-audio-levels", filePath);
+  analyzeAudioLevels: (filePath: string, paddingSec?: number): Promise<AudioLevelsAnalysis> => {
+    return ipcRenderer.invoke("analyze-audio-levels", filePath, paddingSec);
   },
 
   autoInstallDependencies: (): Promise<{ success: boolean; error?: string }> => {
@@ -245,6 +259,17 @@ contextBridge.exposeInMainWorld('electron', {
 
   showItemInFolder: (targetPath: string): Promise<boolean> => {
     return ipcRenderer.invoke('show-item-in-folder', targetPath);
+  },
+
+  getPathForFile: (file: File): string => {
+    try {
+      if (webUtils && typeof webUtils.getPathForFile === 'function') {
+        return webUtils.getPathForFile(file) || '';
+      }
+    } catch (err) {
+      console.warn('[PRELOAD] webUtils.getPathForFile failed:', err);
+    }
+    return (file as File & { path?: string }).path || '';
   },
 
   getMediaUrl: (filePath: string): string => {

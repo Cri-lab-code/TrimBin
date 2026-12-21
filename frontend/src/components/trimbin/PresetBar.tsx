@@ -26,7 +26,7 @@ export const PresetBar: React.FC<PresetBarProps> = ({
               key={db}
               type="button"
               onClick={() => onSelectThreshold(db)}
-              className={`h-5 text-[10px] font-mono font-bold rounded-[2px] transition-all cursor-pointer flex items-center justify-center ${
+              className={`h-5 text-[10px] font-mono font-bold rounded-[2px] transition-hardware cursor-pointer flex items-center justify-center ${
                 isSelected
                   ? 'chip-badge-accent font-black shadow-inner'
                   : 'bg-[var(--bg-panel-sub)] text-[var(--text-secondary)] hover:text-white hover:bg-[var(--bg-panel-hover)]'

@@ -43,7 +43,7 @@ export const AudioStage: React.FC<AudioStageProps> = ({
         className="relative z-10 flex flex-col md:flex-row items-center justify-center gap-8 md:gap-12 lg:gap-16 max-w-5xl cursor-pointer group"
       >
         <div
-          className={`relative flex items-center shrink-0 transition-all duration-500 ease-out ${
+          className={`relative flex items-center shrink-0 transition-[transform,opacity,filter] duration-500 ease-out ${
             isPlaying
               ? 'scale-100 brightness-100 opacity-100 drop-shadow-subtle'
               : 'scale-[0.92] brightness-[0.55] contrast-[0.95] opacity-80 drop-shadow-subtle'

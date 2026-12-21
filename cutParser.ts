@@ -25,20 +25,27 @@ export interface CutTimelineData {
   cutsCount: number;
 }
 
-export function parseCutXml(xmlContent: string, totalFileDuration?: number): CutTimelineData {
-    const timebaseMatch = xmlContent.match(/<timebase>(\d+(?:\.\d+)?)/);
+export function parseCutXml(
+  xmlContent: string,
+  totalFileDuration?: number,
+  options?: {
+    minSilenceDuration?: number;
+    minClipDuration?: number;
+  }
+): CutTimelineData {
+  const timebaseMatch = xmlContent.match(/<timebase>(\d+(?:\.\d+)?)/);
   const isNtsc = /<ntsc>\s*TRUE\s*<\/ntsc>/i.test(xmlContent);
   const rawTimebase = timebaseMatch ? parseFloat(timebaseMatch[1]) : 30.0;
   
-    const fps = isNtsc ? (rawTimebase * 1000) / 1001 : rawTimebase;
+  const fps = isNtsc ? (rawTimebase * 1000) / 1001 : rawTimebase;
 
   const rawSegments: CutSegment[] = [];
 
-    const videoTrackMatch = xmlContent.match(/<video>[\s\S]*?<track>([\s\S]*?)<\/track>/);
+  const videoTrackMatch = xmlContent.match(/<video>[\s\S]*?<track>([\s\S]*?)<\/track>/);
   const audioTrackMatch = xmlContent.match(/<audio>[\s\S]*?<track[^>]*>([\s\S]*?)<\/track>/);
   const trackXml = videoTrackMatch ? videoTrackMatch[1] : (audioTrackMatch ? audioTrackMatch[1] : xmlContent);
 
-    const clipRegex = /<clipitem[^>]*>([\s\S]*?)<\/clipitem>/g;
+  const clipRegex = /<clipitem[^>]*>([\s\S]*?)<\/clipitem>/g;
   let itemMatch: RegExpExecArray | null;
 
   while ((itemMatch = clipRegex.exec(trackXml)) !== null) {
@@ -65,13 +72,45 @@ export function parseCutXml(xmlContent: string, totalFileDuration?: number): Cut
     }
   }
 
-  const mergedSegments: CutSegment[] = [];
+  // 1. Initial merge of contiguous clipitems
+  const contiguousSegments: CutSegment[] = [];
   for (const seg of rawSegments) {
+    if (contiguousSegments.length === 0) {
+      contiguousSegments.push({ ...seg });
+    } else {
+      const prev = contiguousSegments[contiguousSegments.length - 1];
+      if (seg.inSec <= prev.outSec + 0.001) {
+        prev.outSec = Math.max(prev.outSec, seg.outSec);
+        prev.outFrame = Math.max(prev.outFrame, seg.outFrame);
+        prev.durationSec = parseFloat((prev.outSec - prev.inSec).toFixed(3));
+      } else {
+        contiguousSegments.push({ ...seg });
+      }
+    }
+  }
+
+  // 2. Filter out isolated speech clips shorter than minClipDuration (if set)
+  const minClip = options?.minClipDuration ?? 0;
+  let filteredSegments = contiguousSegments;
+  if (minClip > 0) {
+    filteredSegments = contiguousSegments.filter((seg) => seg.durationSec >= minClip);
+  }
+
+  // 3. Bridge silence gaps shorter than minSilenceDuration (if set)
+  const minSilence = options?.minSilenceDuration ?? 0;
+  const mergedSegments: CutSegment[] = [];
+  for (const seg of filteredSegments) {
     if (mergedSegments.length === 0) {
       mergedSegments.push({ ...seg });
     } else {
       const prev = mergedSegments[mergedSegments.length - 1];
-      if (seg.inSec <= prev.outSec + 0.001) {
+      const gap = seg.inSec - prev.outSec;
+      if (minSilence > 0 && gap < minSilence) {
+        // Gap is too short to cut; bridge speech segments across this gap
+        prev.outSec = Math.max(prev.outSec, seg.outSec);
+        prev.outFrame = Math.max(prev.outFrame, seg.outFrame);
+        prev.durationSec = parseFloat((prev.outSec - prev.inSec).toFixed(3));
+      } else if (gap <= 0.001) {
         prev.outSec = Math.max(prev.outSec, seg.outSec);
         prev.outFrame = Math.max(prev.outFrame, seg.outFrame);
         prev.durationSec = parseFloat((prev.outSec - prev.inSec).toFixed(3));
@@ -85,7 +124,7 @@ export function parseCutXml(xmlContent: string, totalFileDuration?: number): Cut
   
   if (mergedSegments.length > 0) {
     const firstIn = mergedSegments[0].inSec;
-    if (firstIn > 0.01) {
+    if (firstIn > 0.01 && (minSilence <= 0 || firstIn >= minSilence)) {
       silenceCuts.push({
         inSec: 0,
         outSec: firstIn,
@@ -97,7 +136,7 @@ export function parseCutXml(xmlContent: string, totalFileDuration?: number): Cut
       const gapIn = mergedSegments[i].outSec;
       const gapOut = mergedSegments[i + 1].inSec;
       const gapDuration = parseFloat((gapOut - gapIn).toFixed(3));
-      if (gapDuration > 0.01) {
+      if (gapDuration > 0.01 && (minSilence <= 0 || gapDuration >= minSilence)) {
         silenceCuts.push({
           inSec: gapIn,
           outSec: gapOut,
@@ -108,11 +147,14 @@ export function parseCutXml(xmlContent: string, totalFileDuration?: number): Cut
 
     const lastOut = mergedSegments[mergedSegments.length - 1].outSec;
     if (totalFileDuration && totalFileDuration > lastOut + 0.01) {
-      silenceCuts.push({
-        inSec: lastOut,
-        outSec: totalFileDuration,
-        durationSec: parseFloat((totalFileDuration - lastOut).toFixed(3)),
-      });
+      const endDuration = parseFloat((totalFileDuration - lastOut).toFixed(3));
+      if (minSilence <= 0 || endDuration >= minSilence) {
+        silenceCuts.push({
+          inSec: lastOut,
+          outSec: totalFileDuration,
+          durationSec: endDuration,
+        });
+      }
     }
   }
 

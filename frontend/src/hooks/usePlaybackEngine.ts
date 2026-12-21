@@ -10,6 +10,8 @@ export interface UsePlaybackEngineProps {
   playableSegments: PlayableSegment[];
   totalProjectDuration: number;
   sourceDuration: number;
+  silenceAction?: 'cut' | 'speedup';
+  speedFactor?: number;
 }
 
 export interface UsePlaybackEngineReturn {
@@ -29,6 +31,10 @@ export interface UsePlaybackEngineReturn {
   seekTimeline: (timelineTimeSec: number) => void;
   handleTimeUpdate: () => void;
   togglePlay: () => void;
+  startPreviewPlay: () => void;
+  stopPreviewPlay: () => void;
+  startAuditionRange: (startSec: number, endSec: number) => boolean;
+  stopAuditionRange: () => void;
   jumpNextCut: () => void;
   jumpPrevCut: () => void;
 }
@@ -40,6 +46,8 @@ export function usePlaybackEngine({
   playableSegments,
   totalProjectDuration,
   sourceDuration,
+  silenceAction = 'cut',
+  speedFactor = 4,
 }: UsePlaybackEngineProps): UsePlaybackEngineReturn {
   const [isPlaying, setIsPlaying] = useState(false);
   const [sourceCurrentTime, setSourceCurrentTime] = useState(0);
@@ -49,6 +57,12 @@ export function usePlaybackEngine({
   const [smartSkipOn, setSmartSkipOn] = useState(true);
 
   const targetSeekTimeRef = useRef<{ time: number; timestamp: number } | null>(null);
+  const auditionStateRef = useRef<{
+    active: boolean;
+    restoreTime: number;
+    wasPlaying: boolean;
+    endTime: number;
+  } | null>(null);
 
   const seekTimeline = useCallback(
     (timelineTimeSec: number) => {
@@ -127,33 +141,72 @@ export function usePlaybackEngine({
       }
 
       if (activeMagneticClips.length > 0) {
+        if (auditionStateRef.current?.active) {
+          if (video.playbackRate !== 1.0) {
+            video.playbackRate = 1.0;
+          }
+          if (cur >= auditionStateRef.current.endTime - 0.02) {
+            video.currentTime = auditionStateRef.current.endTime;
+            video.pause();
+            setIsPlaying(false);
+          }
+          setSourceCurrentTime(cur);
+          setTimelineCurrentTime(getTimelineTime(cur, activeMagneticClips));
+          animId = requestAnimationFrame(tick);
+          return;
+        }
+
         if (smartSkipOn && playableSegments.length > 0) {
           const lastPlayable = playableSegments[playableSegments.length - 1];
           const currentSeg = playableSegments.find(
             (seg) => cur >= seg.start - 0.05 && cur < seg.end - 0.02
           );
 
-          if (!currentSeg) {
-            const nextPlayable = playableSegments.find((seg) => seg.start > cur + 0.01);
-            if (nextPlayable) {
-              targetSeekTimeRef.current = { time: nextPlayable.start, timestamp: Date.now() };
-              video.currentTime = nextPlayable.start;
-              setSourceCurrentTime(nextPlayable.start);
-              setTimelineCurrentTime(getTimelineTime(nextPlayable.start, activeMagneticClips));
-              animId = requestAnimationFrame(tick);
-              return;
+          if (silenceAction === 'speedup') {
+            const targetRate = currentSeg ? 1.0 : Math.min(16, Math.max(1, speedFactor || 4));
+            if (video.playbackRate !== targetRate) {
+              video.playbackRate = targetRate;
             }
 
             if (cur >= (lastPlayable?.end || 0) - 0.05) {
               video.currentTime = lastPlayable.end;
+              video.playbackRate = 1.0;
               video.pause();
               setIsPlaying(false);
               setSourceCurrentTime(lastPlayable.end);
               setTimelineCurrentTime(totalProjectDuration);
               return;
             }
+          } else {
+            if (video.playbackRate !== 1.0) {
+              video.playbackRate = 1.0;
+            }
+
+            if (!currentSeg) {
+              const nextPlayable = playableSegments.find((seg) => seg.start > cur + 0.01);
+              if (nextPlayable) {
+                targetSeekTimeRef.current = { time: nextPlayable.start, timestamp: Date.now() };
+                video.currentTime = nextPlayable.start;
+                setSourceCurrentTime(nextPlayable.start);
+                setTimelineCurrentTime(getTimelineTime(nextPlayable.start, activeMagneticClips));
+                animId = requestAnimationFrame(tick);
+                return;
+              }
+
+              if (cur >= (lastPlayable?.end || 0) - 0.05) {
+                video.currentTime = lastPlayable.end;
+                video.pause();
+                setIsPlaying(false);
+                setSourceCurrentTime(lastPlayable.end);
+                setTimelineCurrentTime(totalProjectDuration);
+                return;
+              }
+            }
           }
         } else {
+          if (video.playbackRate !== 1.0) {
+            video.playbackRate = 1.0;
+          }
           const lastClip = activeMagneticClips[activeMagneticClips.length - 1];
           const currentActiveClip = activeMagneticClips.find(
             (c) => cur >= c.sourceStart - 0.05 && cur < c.sourceEnd - 0.02
@@ -190,7 +243,7 @@ export function usePlaybackEngine({
 
     animId = requestAnimationFrame(tick);
     return () => cancelAnimationFrame(animId);
-  }, [isPlaying, smartSkipOn, playableSegments, activeMagneticClips, totalProjectDuration, videoRef]);
+  }, [isPlaying, smartSkipOn, playableSegments, activeMagneticClips, totalProjectDuration, videoRef, silenceAction, speedFactor]);
 
   const togglePlay = useCallback(() => {
     const video = videoRef.current;
@@ -198,6 +251,7 @@ export function usePlaybackEngine({
 
     if (isPlaying || !video.paused) {
       video.pause();
+      video.playbackRate = 1.0;
       setIsPlaying(false);
       targetSeekTimeRef.current = null;
       return;
@@ -245,6 +299,64 @@ export function usePlaybackEngine({
       .then(() => setIsPlaying(true))
       .catch((err) => console.error('Playback execution error:', err));
   }, [isPlaying, smartSkipOn, playableSegments, activeMagneticClips, sourceDuration, videoRef]);
+
+  const startPreviewPlay = useCallback(() => {
+    const video = videoRef.current;
+    if (!video || isPlaying || !video.paused) return;
+    video
+      .play()
+      .then(() => setIsPlaying(true))
+      .catch((err) => console.error('Preview playback error:', err));
+  }, [isPlaying, videoRef]);
+
+  const stopPreviewPlay = useCallback(() => {
+    const video = videoRef.current;
+    if (!video) return;
+    video.pause();
+    video.playbackRate = 1.0;
+    setIsPlaying(false);
+    targetSeekTimeRef.current = null;
+  }, [videoRef]);
+
+  const startAuditionRange = useCallback(
+    (startSec: number, endSec: number): boolean => {
+      const video = videoRef.current;
+      if (!video || endSec <= startSec + 0.02) return false;
+
+      auditionStateRef.current = {
+        active: true,
+        restoreTime: video.currentTime,
+        wasPlaying: !video.paused,
+        endTime: endSec,
+      };
+      targetSeekTimeRef.current = { time: startSec, timestamp: Date.now() };
+      video.playbackRate = 1.0;
+      video.currentTime = startSec;
+      setSourceCurrentTime(startSec);
+      setTimelineCurrentTime(getTimelineTime(startSec, activeMagneticClips));
+      video
+        .play()
+        .then(() => setIsPlaying(true))
+        .catch((err) => console.error('Audition playback error:', err));
+      return true;
+    },
+    [activeMagneticClips, videoRef]
+  );
+
+  const stopAuditionRange = useCallback(() => {
+    const state = auditionStateRef.current;
+    const video = videoRef.current;
+    if (!state || !video) return;
+
+    auditionStateRef.current = null;
+    video.pause();
+    video.playbackRate = 1.0;
+    video.currentTime = state.restoreTime;
+    setSourceCurrentTime(state.restoreTime);
+    setTimelineCurrentTime(getTimelineTime(state.restoreTime, activeMagneticClips));
+    setIsPlaying(false);
+    targetSeekTimeRef.current = null;
+  }, [activeMagneticClips, videoRef]);
 
   const jumpNextCut = useCallback(() => {
     const video = videoRef.current;
@@ -328,6 +440,10 @@ export function usePlaybackEngine({
     seekTimeline,
     handleTimeUpdate,
     togglePlay,
+    startPreviewPlay,
+    stopPreviewPlay,
+    startAuditionRange,
+    stopAuditionRange,
     jumpNextCut,
     jumpPrevCut,
   };

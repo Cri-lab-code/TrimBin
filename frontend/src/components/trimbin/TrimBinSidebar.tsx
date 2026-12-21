@@ -1,5 +1,5 @@
 import React from 'react';
-import { UserClip, SilenceSlice, SilenceSettings } from '../../types/timeline';
+import { UserClip, SilenceSlice, SilenceSettings, AiChangeSummary } from '../../types/timeline';
 import { SidebarModeSwitcher, SidebarTabMode } from './sidebar/SidebarModeSwitcher';
 import { SilenceTab } from './SilenceTab';
 import { ClipsTab } from './sidebar/ClipsTab';
@@ -22,11 +22,29 @@ export interface TrimBinSidebarProps {
   onAnalyzeCuts: () => void;
   onAutoCalibrate?: () => void;
   isCalibrating?: boolean;
+  onToggleFillerCuts?: () => void;
+  isFillerCutsActive?: boolean;
+  isDetectingFillers?: boolean;
+  fillerProgress?: number;
+  fillerStats?: { count: number; savedSec: number } | null;
+  fillerMode?: 'hesitations_only' | 'all_fillers';
+  onFillerModeChange?: (mode: 'hesitations_only' | 'all_fillers') => void;
   clips: UserClip[];
   silenceSlices?: SilenceSlice[];
   selectedClipId: string | null;
   onSelectClip: (clipId: string | null) => void;
   onToggleDeleteClip: (clipId?: string) => void;
+  onToggleKeepSilence?: (silenceId: string) => void;
+  onBatchSetSilenceKept?: (kept: boolean, sliceIds?: string[]) => void;
+  lastAiSummary?: AiChangeSummary | null;
+  onUndoLastAi?: () => void;
+  onShowAiChanges?: () => void;
+  onDismissAiSummary?: () => void;
+  width?: number;
+  isCollapsed?: boolean;
+  onCutTimeRange?: (startSec: number, endSec: number, label?: string) => boolean;
+  onRestoreTimeRange?: (startSec: number, endSec: number) => boolean;
+  onShowUndoToast?: (message: string) => void;
   exportAs: string;
   onExportAsChange: (format: string) => void;
   videoCodec: string;
@@ -37,6 +55,9 @@ export interface TrimBinSidebarProps {
   onVideoQualityCrfChange?: (val: number) => void;
   audioTrackMode?: 'mix' | 'separate';
   onAudioTrackModeChange?: (mode: 'mix' | 'separate') => void;
+  audioNormalize?: 'off' | 'ebu' | 'peak';
+  onAudioNormalizeChange?: (mode: 'off' | 'ebu' | 'peak') => void;
+  audioStreams?: import('@/global').AudioStreamInfo[];
   openWhenDone: boolean;
   onToggleOpenWhenDone: () => void;
   exportPath: string;
@@ -51,6 +72,7 @@ export interface TrimBinSidebarProps {
   duration: number;
   transcriptSegments: import('@/global').TranscriptSegment[];
   onTranscriptSegmentsChange: (segments: import('@/global').TranscriptSegment[]) => void;
+  onFillerWordsChange?: (fillers: import('@/global').FillerWordItem[]) => void;
   transcriptModel: 'tiny' | 'base' | 'turbo';
   onTranscriptModelChange: (model: 'tiny' | 'base' | 'turbo') => void;
   transcriptLanguage: string;
@@ -75,11 +97,29 @@ export const TrimBinSidebar: React.FC<TrimBinSidebarProps> = ({
   onAnalyzeCuts,
   onAutoCalibrate,
   isCalibrating,
+  onToggleFillerCuts,
+  isFillerCutsActive,
+  isDetectingFillers,
+  fillerProgress,
+  fillerStats,
+  fillerMode,
+  onFillerModeChange,
   clips,
   silenceSlices = [],
   selectedClipId,
   onSelectClip,
   onToggleDeleteClip,
+  onToggleKeepSilence,
+  onBatchSetSilenceKept,
+  lastAiSummary = null,
+  onUndoLastAi,
+  onShowAiChanges,
+  onDismissAiSummary,
+  width = 320,
+  isCollapsed = false,
+  onCutTimeRange,
+  onRestoreTimeRange,
+  onShowUndoToast,
   exportAs,
   onExportAsChange,
   videoCodec,
@@ -90,6 +130,9 @@ export const TrimBinSidebar: React.FC<TrimBinSidebarProps> = ({
   onVideoQualityCrfChange,
   audioTrackMode,
   onAudioTrackModeChange,
+  audioNormalize = 'off',
+  onAudioNormalizeChange,
+  audioStreams,
   openWhenDone,
   onToggleOpenWhenDone,
   exportPath,
@@ -103,6 +146,7 @@ export const TrimBinSidebar: React.FC<TrimBinSidebarProps> = ({
   duration,
   transcriptSegments,
   onTranscriptSegmentsChange,
+  onFillerWordsChange,
   transcriptModel,
   onTranscriptModelChange,
   transcriptLanguage,
@@ -113,8 +157,15 @@ export const TrimBinSidebar: React.FC<TrimBinSidebarProps> = ({
   onTranscriptProgressChange,
   onResetTranscript,
 }) => {
+  if (isCollapsed) {
+    return null;
+  }
+
   return (
-    <aside className="w-[320px] shrink-0 border-l border-black bg-[var(--panel-surface)] flex flex-col p-2 select-none overflow-hidden h-full">
+    <aside
+      style={{ width: `${width}px` }}
+      className="shrink-0 bg-[var(--panel-surface)] flex flex-col p-2 select-none overflow-hidden h-full"
+    >
       {/* Top Header VU & SMPTE Display */}
       <div className="space-y-1.5 mb-2 shrink-0">
         <VuMeter isPlaying={isPlaying} videoRef={videoRef} />
@@ -133,6 +184,18 @@ export const TrimBinSidebar: React.FC<TrimBinSidebarProps> = ({
             onAnalyzeCuts={onAnalyzeCuts}
             onAutoCalibrate={onAutoCalibrate}
             isCalibrating={isCalibrating}
+            audioStreams={audioStreams}
+            onToggleFillerCuts={onToggleFillerCuts}
+            isFillerCutsActive={isFillerCutsActive}
+            isDetectingFillers={isDetectingFillers}
+            fillerProgress={fillerProgress}
+            fillerStats={fillerStats}
+            fillerMode={fillerMode}
+            onFillerModeChange={onFillerModeChange}
+            lastAiSummary={lastAiSummary}
+            onUndoLastAi={onUndoLastAi}
+            onShowAiChanges={onShowAiChanges}
+            onDismissAiSummary={onDismissAiSummary}
           />
         )}
 
@@ -144,6 +207,8 @@ export const TrimBinSidebar: React.FC<TrimBinSidebarProps> = ({
             currentTime={currentTime}
             onSelectClip={onSelectClip}
             onToggleDeleteClip={onToggleDeleteClip}
+            onToggleKeepSilence={onToggleKeepSilence}
+            onBatchSetSilenceKept={onBatchSetSilenceKept}
             onSeekToTime={onSeekToTime}
           />
         )}
@@ -156,6 +221,7 @@ export const TrimBinSidebar: React.FC<TrimBinSidebarProps> = ({
             onSeekToTime={onSeekToTime}
             transcriptSegments={transcriptSegments}
             onTranscriptSegmentsChange={onTranscriptSegmentsChange}
+            onFillerWordsChange={onFillerWordsChange}
             transcriptModel={transcriptModel}
             onTranscriptModelChange={onTranscriptModelChange}
             transcriptLanguage={transcriptLanguage}
@@ -165,6 +231,9 @@ export const TrimBinSidebar: React.FC<TrimBinSidebarProps> = ({
             transcriptProgress={transcriptProgress}
             onTranscriptProgressChange={onTranscriptProgressChange}
             onResetTranscript={onResetTranscript}
+            onCutTimeRange={onCutTimeRange}
+            onRestoreTimeRange={onRestoreTimeRange}
+            onShowUndoToast={onShowUndoToast}
           />
         )}
 
@@ -180,6 +249,8 @@ export const TrimBinSidebar: React.FC<TrimBinSidebarProps> = ({
             onVideoQualityCrfChange={onVideoQualityCrfChange}
             audioTrackMode={audioTrackMode}
             onAudioTrackModeChange={onAudioTrackModeChange}
+            audioNormalize={audioNormalize}
+            onAudioNormalizeChange={onAudioNormalizeChange}
             openWhenDone={openWhenDone}
             onToggleOpenWhenDone={onToggleOpenWhenDone}
             exportPath={exportPath}

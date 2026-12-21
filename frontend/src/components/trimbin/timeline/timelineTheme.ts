@@ -35,6 +35,13 @@ export const TIMELINE_CANVAS_THEME = {
   waveformGradMid: '#3b82f6',
   waveformGradDeep: '#1d4ed8',
 
+  // Speed-up / Timelapse slice tokens
+  waveformSpeedupBg: 'rgba(245, 158, 11, 0.28)',
+  waveformSpeedupStripe: 'rgba(251, 191, 36, 0.35)',
+  waveformSpeedupBorder: 'rgba(245, 158, 11, 0.7)',
+  waveformSpeedupGlow: '#f59e0b',
+  waveformSpeedupText: '#fde047',
+
   // SMPTE Timecode Ruler track
   rulerBgTop: '#181c26',
   rulerBgBottom: '#0e111a',

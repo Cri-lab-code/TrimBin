@@ -131,6 +131,10 @@ export const TrimBinTimeline: React.FC<TrimBinTimelineProps> = React.memo(({
           pixelWidth,
           isKept: slice.isKept === true,
           isSelected: selectedSilenceId === slice.id,
+          action: slice.action,
+          speed: slice.speed,
+          sliceType: slice.sliceType,
+          fillerWord: slice.fillerWord,
         });
       });
     });
@@ -209,6 +213,7 @@ export const TrimBinTimeline: React.FC<TrimBinTimelineProps> = React.memo(({
             hasMedia={hasMedia}
             effectiveClips={effectiveClips}
             selectedClipId={selectedClipId}
+            renderedSilenceCuts={renderedSilenceCuts}
           />
         }
         waveformTrackSlot={

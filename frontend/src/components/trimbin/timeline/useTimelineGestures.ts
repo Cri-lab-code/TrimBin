@@ -8,6 +8,10 @@ export interface RenderedSilenceCut {
   pixelWidth: number;
   isKept: boolean;
   isSelected: boolean;
+  action?: 'cut' | 'speedup';
+  speed?: number;
+  sliceType?: 'silence' | 'filler';
+  fillerWord?: string;
 }
 
 export interface UseTimelineGesturesProps {
@@ -283,30 +287,6 @@ export function useTimelineGestures({
       }
     };
   }, [handleSeekFromEvent, scrollRef]);
-
-  useEffect(() => {
-    const handleKeyDown = (e: KeyboardEvent) => {
-      const activeTag = document.activeElement?.tagName;
-      if (activeTag === 'INPUT' || activeTag === 'TEXTAREA' || activeTag === 'SELECT') {
-        return;
-      }
-
-      if (e.key === 'r' || e.key === 'R' || e.key === 'k' || e.key === 'K') {
-        const currentSourceTime = getSourceTime(timelineCurrentTime, effectiveClips);
-        const targetSilence = selectedSilenceId
-          ? silenceSlices.find((s) => s.id === selectedSilenceId && s.isSilent)
-          : silenceSlices.find((s) => s.isSilent && currentSourceTime >= s.start && currentSourceTime <= s.end);
-
-        if (targetSilence && onToggleKeepSilence) {
-          e.preventDefault();
-          onToggleKeepSilence(targetSilence.id);
-        }
-      }
-    };
-
-    window.addEventListener('keydown', handleKeyDown);
-    return () => window.removeEventListener('keydown', handleKeyDown);
-  }, [selectedSilenceId, silenceSlices, timelineCurrentTime, effectiveClips, onToggleKeepSilence]);
 
   return {
     handleMouseDown,

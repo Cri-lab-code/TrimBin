@@ -4,7 +4,7 @@ const { execSync } = require('child_process');
 const fs = require('fs');
 
 const APP_NAME = 'TrimBin';
-const APP_VERSION = '1.0.1';
+const APP_VERSION = '1.1.0';
 
 const PACKAGER_CONFIG = {
   dir: '.',

@@ -6,6 +6,13 @@ import { spawn, execFile } from 'child_process';
 import { checkFFmpeg, getAugmentedEnv, loadEnginePaths } from './binaryFinder';
 import { normalizePathForSystem } from './pathUtils';
 import {
+  trackChildProcess,
+  createLineSplitter,
+  parseFfmpegTimeSeconds,
+  resolveSpawnTarget,
+  formatElapsed,
+} from './processTracker';
+import {
   ensureTempDir,
   getTrackedTempPath,
   deleteTempFile,
@@ -51,18 +58,38 @@ export async function safeAtomicRename(src: string, dest: string, maxRetries = 5
   }
 }
 
+export interface AudioStreamInfo {
+  index: number;
+  streamIndex: number;
+  codec: string;
+  channels: number;
+  title?: string;
+  sampleRate?: number;
+  bitrate?: number;
+}
+
 export interface FfprobeStream {
+  index?: number;
   codec_type?: string;
   codec_name?: string;
   width?: number;
   height?: number;
   duration?: string;
   r_frame_rate?: string;
+  avg_frame_rate?: string;
+  channels?: number;
+  channel_layout?: string;
+  sample_rate?: string;
+  bit_rate?: string;
   disposition?: {
     attached_pic?: number;
   };
   tags?: {
     comment?: string;
+    title?: string;
+    TITLE?: string;
+    name?: string;
+    NAME?: string;
     [key: string]: string | undefined;
   };
 }
@@ -106,6 +133,9 @@ export interface MediaMetadata {
   audioCodec?: string;
   width?: number;
   height?: number;
+  audioStreams?: AudioStreamInfo[];
+  fps?: number;
+  timebase?: string;
 }
 
 export interface FfmpegExecutionResult {
@@ -114,25 +144,85 @@ export interface FfmpegExecutionResult {
   code: number;
 }
 
+const MAX_CAPTURED_CHARS = 256 * 1024;
+
+function appendTail(buffer: string, line: string): string {
+  const next = buffer.length > 0 ? `${buffer}\n${line}` : line;
+  if (next.length > MAX_CAPTURED_CHARS) {
+    return next.slice(next.length - MAX_CAPTURED_CHARS);
+  }
+  return next;
+}
+
 export async function runFfmpegCommand(
   args: string[],
-  options?: { env?: NodeJS.ProcessEnv; binaryPath?: string }
+  options?: {
+    env?: NodeJS.ProcessEnv;
+    binaryPath?: string;
+    onLog?: (line: string) => void;
+    label?: string;
+  }
 ): Promise<FfmpegExecutionResult> {
   const ffmpegStatus = await checkFFmpeg(loadEnginePaths().ffmpegPath);
   const ffmpegBin = options?.binaryPath || (ffmpegStatus.available && ffmpegStatus.path ? ffmpegStatus.path : 'ffmpeg');
   const env = options?.env || getAugmentedEnv();
+  const startedAt = Date.now();
+  const label = options?.label || 'ffmpeg';
+  let lastLogAt = 0;
 
   return new Promise((resolve, reject) => {
-    execFile(ffmpegBin, args, { env, maxBuffer: 20 * 1024 * 1024 }, (err, stdout, stderr) => {
-      const outStr = typeof stdout === 'string' ? stdout : stdout ? String(stdout) : '';
-      const errStr = typeof stderr === 'string' ? stderr : stderr ? String(stderr) : '';
-      if (err && 'code' in err && typeof err.code === 'number') {
-        resolve({ stdout: outStr, stderr: errStr, code: err.code });
-      } else if (err) {
-        reject(err);
+    const target = resolveSpawnTarget(ffmpegBin, args);
+    const child = spawn(target.command, target.args, {
+      env,
+      stdio: ['ignore', 'pipe', 'pipe'],
+      windowsHide: true,
+      shell: target.shell,
+    });
+    trackChildProcess(child);
+
+    let stdoutTail = '';
+    let stderrTail = '';
+
+    const handleLine = (source: 'stdout' | 'stderr', line: string) => {
+      if (source === 'stdout') {
+        stdoutTail = appendTail(stdoutTail, line);
       } else {
-        resolve({ stdout: outStr, stderr: errStr, code: 0 });
+        stderrTail = appendTail(stderrTail, line);
       }
+
+      if (options?.onLog) {
+        const now = Date.now();
+        const timeSec = parseFfmpegTimeSeconds(line);
+        if (timeSec !== null) {
+          if (now - lastLogAt >= 600) {
+            lastLogAt = now;
+            options.onLog(`[${label}] processed ${timeSec.toFixed(1)}s (${formatElapsed(startedAt)})\n`);
+          }
+        } else if (
+          line.includes('mean_volume:') ||
+          line.includes('Noise floor dB:') ||
+          line.includes('Error') ||
+          line.includes('Invalid')
+        ) {
+          options.onLog(`[${label}] ${line} (${formatElapsed(startedAt)})\n`);
+        }
+      }
+    };
+
+    const outSplitter = createLineSplitter((line) => handleLine('stdout', line));
+    const errSplitter = createLineSplitter((line) => handleLine('stderr', line));
+
+    child.stdout?.on('data', (chunk: Buffer) => outSplitter.push(chunk));
+    child.stderr?.on('data', (chunk: Buffer) => errSplitter.push(chunk));
+
+    child.on('error', (err) => {
+      reject(err);
+    });
+
+    child.on('close', (code) => {
+      outSplitter.flush();
+      errSplitter.flush();
+      resolve({ stdout: stdoutTail, stderr: stderrTail, code: code ?? 1 });
     });
   });
 }
@@ -281,7 +371,10 @@ export async function ensureMediaPreviewProxy(
   return { playbackPath: filePath, isProxy: false };
 }
 
-export async function sanitizeAudioForAutoEditor(rawFilePath: string): Promise<{ targetPath: string; isTemp: boolean }> {
+export async function sanitizeAudioForAutoEditor(
+  rawFilePath: string,
+  onLog?: (line: string) => void
+): Promise<{ targetPath: string; isTemp: boolean }> {
   const filePath = normalizePathForSystem(rawFilePath);
   const ext = path.extname(filePath).toLowerCase();
   const unsupportedContainerExts = ['.mkv', '.avi', '.wmv', '.flv', '.webm', '.vob'];
@@ -292,7 +385,9 @@ export async function sanitizeAudioForAutoEditor(rawFilePath: string): Promise<{
   }
 
   const cleanM4aPath = getTrackedTempPath('clean_audio', 'm4a', 'trimbin_previews');
+  fs.rmSync(cleanM4aPath, { force: true });
 
+  onLog?.('[ffmpeg] Extracting audio stream (copy)...\n');
   // Fast AAC audio copy attempt
   const aacResult = await runFfmpegCommand([
     '-y',
@@ -301,7 +396,7 @@ export async function sanitizeAudioForAutoEditor(rawFilePath: string): Promise<{
     '-sn',
     '-c:a', 'copy',
     cleanM4aPath,
-  ]);
+  ], { onLog, label: 'ffmpeg' });
 
   if (aacResult.code === 0 && fs.existsSync(cleanM4aPath) && fs.statSync(cleanM4aPath).size > 1024) {
     return { targetPath: cleanM4aPath, isTemp: true };
@@ -310,7 +405,9 @@ export async function sanitizeAudioForAutoEditor(rawFilePath: string): Promise<{
   // If AAC copy failed, clean up cleanM4aPath and try PCM WAV
   deleteTempFileSync(cleanM4aPath);
   const cleanWavPath = getTrackedTempPath('clean_audio', 'wav', 'trimbin_previews');
+  fs.rmSync(cleanWavPath, { force: true });
 
+  onLog?.('[ffmpeg] Audio copy failed; transcoding to PCM WAV fallback...\n');
   // Fallback to PCM WAV if copy fails
   const wavResult = await runFfmpegCommand([
     '-y',
@@ -320,7 +417,7 @@ export async function sanitizeAudioForAutoEditor(rawFilePath: string): Promise<{
     '-c:a', 'pcm_s16le',
     '-ar', '44100',
     cleanWavPath,
-  ]);
+  ], { onLog, label: 'ffmpeg' });
 
   if (wavResult.code === 0 && fs.existsSync(cleanWavPath) && fs.statSync(cleanWavPath).size > 1024) {
     return { targetPath: cleanWavPath, isTemp: true };
@@ -391,8 +488,44 @@ export async function getMediaMetadata(rawFilePath: string): Promise<MediaMetada
       const vCodec = (videoStream?.codec_name || '').toLowerCase();
       const aCodec = (streams.find((s) => s.codec_type === 'audio')?.codec_name || '').toLowerCase();
 
+      let detectedFps = 30;
+      let detectedTimebase = '30/1';
+      if (videoStream?.r_frame_rate && videoStream.r_frame_rate !== '0/0') {
+        const parts = videoStream.r_frame_rate.split('/');
+        if (parts.length === 2) {
+          const num = parseFloat(parts[0]);
+          const den = parseFloat(parts[1]);
+          if (!isNaN(num) && !isNaN(den) && den > 0) {
+            detectedFps = Math.round((num / den) * 1000) / 1000;
+            detectedTimebase = `${num}/${den}`;
+          }
+        }
+      } else if (videoStream?.avg_frame_rate && videoStream.avg_frame_rate !== '0/0') {
+        const parts = videoStream.avg_frame_rate.split('/');
+        if (parts.length === 2) {
+          const num = parseFloat(parts[0]);
+          const den = parseFloat(parts[1]);
+          if (!isNaN(num) && !isNaN(den) && den > 0) {
+            detectedFps = Math.round((num / den) * 1000) / 1000;
+            detectedTimebase = `${num}/${den}`;
+          }
+        }
+      }
+
       const isDirectlyPlayable = isAudioOnly || isWebPlayableVideo(ext, vCodec, aCodec);
       const immediatePlaybackUrl = `media://local/?path=${encodeURIComponent(filePath)}`;
+
+      const audioStreams: AudioStreamInfo[] = streams
+        .filter((s) => s.codec_type === 'audio')
+        .map((s, idx) => ({
+          index: idx,
+          streamIndex: typeof s.index === 'number' ? s.index : idx,
+          codec: s.codec_name || 'unknown',
+          channels: typeof s.channels === 'number' ? s.channels : 2,
+          title: s.tags?.title || s.tags?.TITLE || s.tags?.name || s.tags?.NAME || ('Track ' + (idx + 1)),
+          sampleRate: s.sample_rate ? parseInt(String(s.sample_rate), 10) : undefined,
+          bitrate: s.bit_rate ? parseInt(String(s.bit_rate), 10) : undefined,
+        }));
 
       const finalizeResult = (coverDataUrl: string | null, finalPlaybackUrl?: string, isProxy = false) => {
         resolve({
@@ -410,6 +543,9 @@ export async function getMediaMetadata(rawFilePath: string): Promise<MediaMetada
           audioCodec: aCodec,
           width: videoStream?.width,
           height: videoStream?.height,
+          audioStreams,
+          fps: detectedFps,
+          timebase: detectedTimebase,
         });
       };
 
@@ -454,10 +590,15 @@ export async function getMediaMetadata(rawFilePath: string): Promise<MediaMetada
   });
 }
 
-export async function analyzeAudioLevels(rawFilePath: string): Promise<{
+export async function analyzeAudioLevels(
+  rawFilePath: string,
+  paddingSec: number = 0.2,
+  onLog?: (line: string) => void
+): Promise<{
   success: boolean;
   meanVolume?: number;
   maxVolume?: number;
+  noiseFloor?: number;
   suggestedThreshold?: number;
   error?: string;
 }> {
@@ -470,29 +611,52 @@ export async function analyzeAudioLevels(rawFilePath: string): Promise<{
     const isWin = process.platform === 'win32';
     const nullOut = isWin ? 'NUL' : '/dev/null';
 
+    onLog?.('[ffmpeg] Scanning audio levels (volumedetect/astats)...\n');
     const result = await runFfmpegCommand([
+      '-nostdin',
       '-i', filePath,
-      '-af', 'volumedetect',
+      '-af', 'volumedetect,astats=metadata=0:reset=0',
       '-vn',
       '-sn',
       '-dn',
       '-f', 'null',
       nullOut,
-    ]);
+    ], { onLog, label: 'ffmpeg' });
 
     const meanMatch = result.stderr.match(/mean_volume:\s*([-.\d]+)\s*dB/i);
     const maxMatch = result.stderr.match(/max_volume:\s*([-.\d]+)\s*dB/i);
+    const noiseMatch = result.stderr.match(/Noise floor dB:\s*([-.\d]+)/i);
 
     if (meanMatch) {
       const meanVolume = parseFloat(meanMatch[1]);
       const maxVolume = maxMatch ? parseFloat(maxMatch[1]) : 0;
-      const rawThreshold = meanVolume + 6;
-      const clampedThreshold = Math.min(-10, Math.max(-50, Math.round(rawThreshold)));
+      let rawFloor = noiseMatch ? parseFloat(noiseMatch[1]) : NaN;
+
+      // Determine robust noise floor baseline
+      const effectiveFloor = !isNaN(rawFloor) && isFinite(rawFloor) && rawFloor > -85
+        ? rawFloor
+        : Math.min(-50, meanVolume - 16);
+
+      // Noise floor threshold calibration with padding compensation:
+      // When padding is small (<0.15s), we place threshold closer to noise floor (-3dB)
+      // to avoid cutting quiet consonant attacks.
+      // When padding is large (>0.25s), padding buffers speech boundaries, so threshold
+      // can be raised (+2dB) to aggressively remove breath and ambient room hum.
+      const paddingOffset = paddingSec < 0.15
+        ? -3
+        : paddingSec > 0.25
+          ? +2
+          : 0;
+
+      const dynamicSpread = Math.max(8, (meanVolume - effectiveFloor) * 0.45);
+      const rawThreshold = effectiveFloor + dynamicSpread + paddingOffset;
+      const clampedThreshold = Math.min(-12, Math.max(-50, Math.round(rawThreshold)));
 
       return {
         success: true,
         meanVolume,
         maxVolume,
+        noiseFloor: Math.round(effectiveFloor),
         suggestedThreshold: clampedThreshold,
       };
     }
@@ -530,11 +694,21 @@ export async function extractFirstFrame(rawFilePath: string, timestampSec?: numb
         '-',
       ];
 
-      const child = spawn(ffmpegBin, args, { env });
+      const target = resolveSpawnTarget(ffmpegBin, args);
+      const child = spawn(target.command, target.args, {
+        env,
+        stdio: ['ignore', 'pipe', 'pipe'],
+        windowsHide: true,
+        shell: target.shell,
+      });
+      trackChildProcess(child);
       const chunks: Buffer[] = [];
 
-      child.stdout.on('data', (chunk) => {
+      child.stdout?.on('data', (chunk) => {
         chunks.push(chunk);
+      });
+      child.stderr?.on('data', () => {
+        // Drain stderr continuously so Windows pipe buffers never deadlock
       });
 
       child.on('error', () => {

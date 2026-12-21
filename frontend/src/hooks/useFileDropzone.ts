@@ -27,8 +27,22 @@ export const useFileDropzone = ({ onFileDrop }: UseFileDropzoneOptions) => {
 
       if (e.dataTransfer.files && e.dataTransfer.files.length > 0) {
         const file = e.dataTransfer.files[0];
-        const filePath = (file as File & { path?: string }).path || file.name;
-        onFileDrop(filePath, file.name);
+        let filePath = '';
+        if (window.electron && typeof window.electron.getPathForFile === 'function') {
+          try {
+            filePath = window.electron.getPathForFile(file);
+          } catch (err) {
+            console.warn('[DROPZONE] webUtils.getPathForFile error:', err);
+          }
+        }
+        if (!filePath) {
+          filePath = (file as File & { path?: string }).path || '';
+        }
+        if (filePath && filePath.trim().length > 0) {
+          onFileDrop(filePath, file.name);
+        } else {
+          console.error('[DROPZONE] Unable to determine absolute path for dropped file:', file.name);
+        }
       }
     },
     [onFileDrop]

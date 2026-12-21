@@ -1,6 +1,7 @@
 import React, { useEffect } from 'react';
 import { ComputedTimelineClip } from '../../../types/timeline';
 import { TIMELINE_CANVAS_THEME } from './timelineTheme';
+import { RenderedSilenceCut } from './useTimelineGestures';
 
 export interface VideoClipsTrackProps {
   videoCanvasRef: React.RefObject<HTMLCanvasElement>;
@@ -9,6 +10,7 @@ export interface VideoClipsTrackProps {
   hasMedia: boolean;
   effectiveClips: ComputedTimelineClip[];
   selectedClipId: string | null;
+  renderedSilenceCuts?: RenderedSilenceCut[];
 }
 
 export const VideoClipsTrack: React.FC<VideoClipsTrackProps> = React.memo(({
@@ -18,6 +20,7 @@ export const VideoClipsTrack: React.FC<VideoClipsTrackProps> = React.memo(({
   hasMedia,
   effectiveClips,
   selectedClipId,
+  renderedSilenceCuts,
 }) => {
   useEffect(() => {
     const canvas = videoCanvasRef.current;
@@ -191,7 +194,54 @@ export const VideoClipsTrack: React.FC<VideoClipsTrackProps> = React.memo(({
         ctx.stroke();
       }
     });
-  }, [hasMedia, effectiveClips, projectDuration, totalTimelineWidth, selectedClipId, videoCanvasRef]);
+
+    if (renderedSilenceCuts && renderedSilenceCuts.length > 0) {
+      renderedSilenceCuts.forEach((cut) => {
+        if (cut.action !== 'speedup' || cut.pixelWidth < 1.0) return;
+        ctx.save();
+        ctx.beginPath();
+        ctx.rect(cut.pixelStart, 1, cut.pixelWidth, 40);
+        ctx.clip();
+
+        // Amber speedup tint over filmstrip
+        ctx.fillStyle = 'rgba(245, 158, 11, 0.22)';
+        ctx.fillRect(cut.pixelStart, 1, cut.pixelWidth, 40);
+
+        // Amber diagonal hatch stripes
+        ctx.strokeStyle = 'rgba(251, 191, 36, 0.35)';
+        ctx.lineWidth = 1.5;
+        const stripeGap = 8;
+        for (let sx = cut.pixelStart - 42; sx < cut.pixelStart + cut.pixelWidth + 42; sx += stripeGap) {
+          ctx.beginPath();
+          ctx.moveTo(sx, 41);
+          ctx.lineTo(sx + 42, 1);
+          ctx.stroke();
+        }
+
+        // Speed badge
+        if (cut.pixelWidth > 32) {
+          const badgeText = `>> ${cut.speed || 4}x`;
+          ctx.font = 'bold 8.5px "IBM Plex Mono", monospace';
+          const textWidth = ctx.measureText(badgeText).width;
+          const badgeX = cut.pixelStart + (cut.pixelWidth - textWidth - 6) / 2;
+          const badgeY = 21 - 6;
+          ctx.fillStyle = 'rgba(10, 6, 3, 0.88)';
+          ctx.beginPath();
+          ctx.roundRect(badgeX, badgeY, textWidth + 6, 12, 2);
+          ctx.fill();
+          ctx.strokeStyle = 'rgba(251, 191, 36, 0.6)';
+          ctx.lineWidth = 0.8;
+          ctx.stroke();
+
+          ctx.fillStyle = '#fde047';
+          ctx.textAlign = 'center';
+          ctx.textBaseline = 'middle';
+          ctx.fillText(badgeText, badgeX + (textWidth + 6) / 2, badgeY + 6);
+        }
+        ctx.restore();
+      });
+    }
+  }, [hasMedia, effectiveClips, projectDuration, totalTimelineWidth, selectedClipId, renderedSilenceCuts, videoCanvasRef]);
 
   return (
     <div className="h-[42px] relative flex items-center overflow-hidden shrink-0 border-b border-black/80 box-border">

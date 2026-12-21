@@ -1,7 +1,7 @@
 import { spawn } from 'child_process';
 import { loadEnginePaths, invalidateBinaryCaches } from './engineConfig';
 import { getAugmentedEnv, runCommandQuick } from './envManager';
-import { checkFFmpeg, findPythonBinaryAsync, checkAllDependencies } from './dependencyScanner';
+import { checkFFmpeg, findPythonBinaryAsync, findAutoEditorBinaryAsync, checkAllDependencies } from './dependencyScanner';
 
 export function runCommandWithProgress(
   cmd: string,
@@ -196,30 +196,63 @@ export async function autoInstallDependencies(
 
   // PHASE 3: Python ML & Editorial Packages
   onProgress?.(`\n[STEP 3/3] Installing Auto-Editor, OpenAI Whisper & Neural ML packages...\n`);
+
+  // On macOS, if Homebrew is available, install native auto-editor bottle directly
+  if (process.platform === 'darwin' && (await isBrewAvailableAsync(env))) {
+    const aeStatus = await findAutoEditorBinaryAsync(true);
+    if (!aeStatus.available) {
+      onProgress?.(`> Installing Auto-Editor via Homebrew (official native bottle)...\n`);
+      await runCommandWithProgress('brew', ['install', 'auto-editor'], { env }, onProgress);
+    }
+  }
+
   onProgress?.(`> Target Python: ${pythonCmd}\n`);
   onProgress?.(`> Running: pip install --user --upgrade auto-editor openai-whisper numpy\n\n`);
 
-  const pipRes = await runCommandWithProgress(
+  // Ensure pip is available in the target Python runtime
+  await runCommandWithProgress(pythonCmd, ['-m', 'ensurepip', '--default-pip'], { env });
+
+  let pipRes = await runCommandWithProgress(
     pythonCmd,
     ['-m', 'pip', 'install', '--user', '--upgrade', 'auto-editor', 'openai-whisper', 'numpy'],
     { env },
     onProgress
   );
 
+  // If PEP 668 externally-managed environment (macOS Homebrew Python / Python 3.12+): retry with --break-system-packages
   if (pipRes.code !== 0) {
-    onProgress?.(`\n[WARN] User install returned code ${pipRes.code}. Retrying without --user...\n`);
-    const fallbackRes = await runCommandWithProgress(
+    onProgress?.(`\n[INFO] Retrying pip install with --break-system-packages...\n`);
+    pipRes = await runCommandWithProgress(
       pythonCmd,
-      ['-m', 'pip', 'install', '--upgrade', 'auto-editor', 'openai-whisper', 'numpy'],
+      ['-m', 'pip', 'install', '--user', '--break-system-packages', '--upgrade', 'auto-editor', 'openai-whisper', 'numpy'],
+      { env },
+      onProgress
+    );
+  }
+
+  if (pipRes.code !== 0) {
+    onProgress?.(`\n[WARN] User install returned code ${pipRes.code}. Retrying global scope...\n`);
+    pipRes = await runCommandWithProgress(
+      pythonCmd,
+      ['-m', 'pip', 'install', '--break-system-packages', '--upgrade', 'auto-editor', 'openai-whisper', 'numpy'],
       { env },
       onProgress
     );
 
-    if (fallbackRes.code !== 0) {
-      return {
-        success: false,
-        error: `Python pip package installation failed (code ${fallbackRes.code}). Please review log details.`,
-      };
+    if (pipRes.code !== 0) {
+      pipRes = await runCommandWithProgress(
+        pythonCmd,
+        ['-m', 'pip', 'install', '--upgrade', 'auto-editor', 'openai-whisper', 'numpy'],
+        { env },
+        onProgress
+      );
+
+      if (pipRes.code !== 0) {
+        return {
+          success: false,
+          error: `Python pip package installation failed (code ${pipRes.code}). Please review log details.`,
+        };
+      }
     }
   }
 

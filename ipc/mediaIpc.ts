@@ -143,8 +143,10 @@ export function registerMediaIpc({ getMainWindow, getDefaultOutputDir }: MediaIp
     return await ensureMediaPreviewProxy(rawFilePath);
   });
 
-  ipcMain.handle('analyze-audio-levels', async (_event, rawFilePath: string) => {
-    return await analyzeAudioLevels(rawFilePath);
+  ipcMain.handle('analyze-audio-levels', async (event, rawFilePath: string, paddingSec?: number) => {
+    return await analyzeAudioLevels(rawFilePath, paddingSec, (line) => {
+      event.sender.send('command-output', line);
+    });
   });
 
   ipcMain.handle('extract-first-frame', async (_event, rawFilePath: string, timestampSec?: number) => {

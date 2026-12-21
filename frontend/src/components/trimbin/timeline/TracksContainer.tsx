@@ -1,5 +1,6 @@
 import React from 'react';
 import { Eye, Volume2 } from 'lucide-react';
+import { ConsoleTooltip } from '../ui/ConsoleTooltip';
 
 export interface TracksContainerProps {
   scrollRef: React.RefObject<HTMLDivElement>;
@@ -41,7 +42,15 @@ export const TracksContainer: React.FC<TracksContainerProps> = React.memo(({
               CLIPS
             </span>
           </div>
-          <Eye className="w-3.5 h-3.5 text-amber-500 hover:text-amber-400 cursor-pointer shrink-0" strokeWidth={2.4} />
+          <ConsoleTooltip label="Video Track V1 Visibility" delay={350} placement="right">
+            <button
+              type="button"
+              aria-label="Video Track V1 Visibility"
+              className="p-0.5 rounded-[2px] text-amber-500 hover:text-amber-300 cursor-pointer shrink-0 transition-hardware"
+            >
+              <Eye className="w-3.5 h-3.5" strokeWidth={2.4} />
+            </button>
+          </ConsoleTooltip>
         </div>
 
         <div className="h-[90px] flex items-center justify-between px-2 border-b border-black/80 bg-[var(--timeline-track-lane)] shrink-0 box-border">
@@ -53,7 +62,15 @@ export const TracksContainer: React.FC<TracksContainerProps> = React.memo(({
               AUDIO
             </span>
           </div>
-          <Volume2 className="w-3.5 h-3.5 text-sky-400 hover:text-sky-300 cursor-pointer shrink-0" strokeWidth={2.4} />
+          <ConsoleTooltip label="Audio Track A1 Monitor" delay={350} placement="right">
+            <button
+              type="button"
+              aria-label="Audio Track A1 Monitor"
+              className="p-0.5 rounded-[2px] text-sky-400 hover:text-sky-200 cursor-pointer shrink-0 transition-hardware"
+            >
+              <Volume2 className="w-3.5 h-3.5" strokeWidth={2.4} />
+            </button>
+          </ConsoleTooltip>
         </div>
 
         <div className="h-[18px] border-t border-black/80 bg-[var(--timeline-readout-bg)] shrink-0 box-border" />

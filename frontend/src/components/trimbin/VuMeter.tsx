@@ -276,50 +276,50 @@ export const VuMeter: React.FC<VuMeterProps> = React.memo(({
           <text x="140" y="22" fontSize="6.5" fontFamily="'Barlow', sans-serif" fontWeight="800" letterSpacing="0.18em" fill="var(--vu-scale-ink)" textAnchor="middle" opacity="0.85">TRIMBIN</text>
           <text x="140" y="58" fontSize="10.5" fontFamily="'Barlow', sans-serif" fontWeight="900" letterSpacing="0.12em" fill="var(--vu-scale-ink)" textAnchor="middle">VU</text>
 
-          {/* ================= RIGHT CHANNEL (CH 2 R - SAME DIRECTION AS LEFT) ================= */}
+          {/* ================= RIGHT CHANNEL (CH 2 R - CENTERED & BALANCED WITH LEFT) ================= */}
           {/* Main dB Arc (Black from -50dB to 0dB, Red from 0dB to +5dB) */}
           <path
-            d="M 158 56 A 62 62 0 0 1 242 32"
+            d="M 152 56 A 62 62 0 0 1 236 32"
             fill="none"
             stroke="var(--vu-scale-ink)"
             strokeWidth="1.4"
           />
           <path
-            d="M 242 32 A 62 62 0 0 1 264 48"
+            d="M 236 32 A 62 62 0 0 1 258 48"
             fill="none"
             stroke="var(--vu-scale-red)"
             strokeWidth="2.0"
           />
 
           {/* Right Primary Scale Ticks */}
-          <line x1="160" y1="54" x2="163" y2="50" stroke="var(--vu-scale-ink)" strokeWidth="1.2" />
-          <line x1="174" y1="44" x2="177" y2="40" stroke="var(--vu-scale-ink)" strokeWidth="1.2" />
-          <line x1="192" y1="36" x2="194" y2="31" stroke="var(--vu-scale-ink)" strokeWidth="1.2" />
-          <line x1="212" y1="32" x2="213" y2="27" stroke="var(--vu-scale-ink)" strokeWidth="1.2" />
-          <line x1="230" y1="31" x2="230" y2="26" stroke="var(--vu-scale-ink)" strokeWidth="1.2" />
-          <line x1="242" y1="32" x2="242" y2="26" stroke="var(--vu-scale-red)" strokeWidth="1.8" />
-          <line x1="254" y1="39" x2="255" y2="34" stroke="var(--vu-scale-red)" strokeWidth="1.8" />
-          <line x1="264" y1="47" x2="266" y2="42" stroke="var(--vu-scale-red)" strokeWidth="1.8" />
+          <line x1="154" y1="54" x2="157" y2="50" stroke="var(--vu-scale-ink)" strokeWidth="1.2" />
+          <line x1="168" y1="44" x2="171" y2="40" stroke="var(--vu-scale-ink)" strokeWidth="1.2" />
+          <line x1="186" y1="36" x2="188" y2="31" stroke="var(--vu-scale-ink)" strokeWidth="1.2" />
+          <line x1="206" y1="32" x2="207" y2="27" stroke="var(--vu-scale-ink)" strokeWidth="1.2" />
+          <line x1="224" y1="31" x2="224" y2="26" stroke="var(--vu-scale-ink)" strokeWidth="1.2" />
+          <line x1="236" y1="32" x2="236" y2="26" stroke="var(--vu-scale-red)" strokeWidth="1.8" />
+          <line x1="248" y1="39" x2="249" y2="34" stroke="var(--vu-scale-red)" strokeWidth="1.8" />
+          <line x1="258" y1="47" x2="260" y2="42" stroke="var(--vu-scale-red)" strokeWidth="1.8" />
 
           {/* Right Scale Numerals (Identical Left-to-Right layout as Left Channel) */}
-          <text x="157" y="62" fontSize="5.5" fontFamily="'IBM Plex Mono', monospace" fontWeight="bold" fill="var(--vu-scale-ink)">50</text>
-          <text x="171" y="52" fontSize="5.5" fontFamily="'IBM Plex Mono', monospace" fontWeight="bold" fill="var(--vu-scale-ink)">30</text>
-          <text x="189" y="44" fontSize="5.5" fontFamily="'IBM Plex Mono', monospace" fontWeight="bold" fill="var(--vu-scale-ink)">20</text>
-          <text x="209" y="40" fontSize="5.5" fontFamily="'IBM Plex Mono', monospace" fontWeight="bold" fill="var(--vu-scale-ink)">10</text>
-          <text x="228" y="39" fontSize="5.5" fontFamily="'IBM Plex Mono', monospace" fontWeight="bold" fill="var(--vu-scale-ink)">5</text>
-          <text x="241" y="40" fontSize="5.5" fontFamily="'IBM Plex Mono', monospace" fontWeight="bold" fill="var(--vu-scale-red)">0</text>
-          <text x="255" y="47" fontSize="5.5" fontFamily="'IBM Plex Mono', monospace" fontWeight="bold" fill="var(--vu-scale-red)">+5</text>
+          <text x="151" y="62" fontSize="5.5" fontFamily="'IBM Plex Mono', monospace" fontWeight="bold" fill="var(--vu-scale-ink)">50</text>
+          <text x="165" y="52" fontSize="5.5" fontFamily="'IBM Plex Mono', monospace" fontWeight="bold" fill="var(--vu-scale-ink)">30</text>
+          <text x="183" y="44" fontSize="5.5" fontFamily="'IBM Plex Mono', monospace" fontWeight="bold" fill="var(--vu-scale-ink)">20</text>
+          <text x="203" y="40" fontSize="5.5" fontFamily="'IBM Plex Mono', monospace" fontWeight="bold" fill="var(--vu-scale-ink)">10</text>
+          <text x="222" y="39" fontSize="5.5" fontFamily="'IBM Plex Mono', monospace" fontWeight="bold" fill="var(--vu-scale-ink)">5</text>
+          <text x="235" y="40" fontSize="5.5" fontFamily="'IBM Plex Mono', monospace" fontWeight="bold" fill="var(--vu-scale-red)">0</text>
+          <text x="249" y="47" fontSize="5.5" fontFamily="'IBM Plex Mono', monospace" fontWeight="bold" fill="var(--vu-scale-red)">+5</text>
 
           {/* Right Sub-Scale (Power / Percent) */}
-          <path d="M 164 62 A 52 52 0 0 1 258 55" fill="none" stroke="var(--vu-scale-ink-subtle)" strokeWidth="0.6" strokeDasharray="1 2" />
-          <text x="168" y="66" fontSize="4.0" fontFamily="'IBM Plex Mono', monospace" fill="var(--vu-scale-ink-subtle)">0 0.01</text>
-          <text x="192" y="58" fontSize="4.0" fontFamily="'IBM Plex Mono', monospace" fill="var(--vu-scale-ink-subtle)">0.1</text>
-          <text x="213" y="52" fontSize="4.0" fontFamily="'IBM Plex Mono', monospace" fill="var(--vu-scale-ink-subtle)">1</text>
-          <text x="232" y="52" fontSize="4.0" fontFamily="'IBM Plex Mono', monospace" fill="var(--vu-scale-ink-subtle)">10 100</text>
+          <path d="M 158 62 A 52 52 0 0 1 252 55" fill="none" stroke="var(--vu-scale-ink-subtle)" strokeWidth="0.6" strokeDasharray="1 2" />
+          <text x="162" y="66" fontSize="4.0" fontFamily="'IBM Plex Mono', monospace" fill="var(--vu-scale-ink-subtle)">0 0.01</text>
+          <text x="186" y="58" fontSize="4.0" fontFamily="'IBM Plex Mono', monospace" fill="var(--vu-scale-ink-subtle)">0.1</text>
+          <text x="207" y="52" fontSize="4.0" fontFamily="'IBM Plex Mono', monospace" fill="var(--vu-scale-ink-subtle)">1</text>
+          <text x="226" y="52" fontSize="4.0" fontFamily="'IBM Plex Mono', monospace" fill="var(--vu-scale-ink-subtle)">10 100</text>
 
           {/* Right Channel Legends */}
-          <text x="208" y="66" fontSize="7.0" fontFamily="'Barlow', sans-serif" fontWeight="800" fill="var(--vu-scale-ink)" textAnchor="middle">dB</text>
-          <text x="208" y="74" fontSize="4.2" fontFamily="'Barlow', sans-serif" fontWeight="700" letterSpacing="0.08em" fill="var(--vu-scale-ink-subtle)" textAnchor="middle">PEAK LEVEL (R)</text>
+          <text x="202" y="66" fontSize="7.0" fontFamily="'Barlow', sans-serif" fontWeight="800" fill="var(--vu-scale-ink)" textAnchor="middle">dB</text>
+          <text x="202" y="74" fontSize="4.2" fontFamily="'Barlow', sans-serif" fontWeight="700" letterSpacing="0.08em" fill="var(--vu-scale-ink-subtle)" textAnchor="middle">PEAK LEVEL (R)</text>
         </svg>
 
         {/* Left Needle Pivot Assembly (X = 72 / 280 = 25.7%) */}
@@ -349,10 +349,10 @@ export const VuMeter: React.FC<VuMeterProps> = React.memo(({
           />
         </div>
 
-        {/* Right Needle Pivot Assembly (X = 208 / 280 = 74.3%) */}
+        {/* Right Needle Pivot Assembly (X = 202 / 280 = 72.14%) */}
         <div
           className="absolute bottom-0 pointer-events-none z-15"
-          style={{ left: '74.3%', transform: 'translateX(-50%)' }}
+          style={{ left: '72.14%', transform: 'translateX(-50%)' }}
         >
           <div
             ref={needleRRef}

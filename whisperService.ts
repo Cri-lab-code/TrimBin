@@ -38,9 +38,22 @@ export interface WhisperTranscriptSegment {
   no_speech_prob: number;
 }
 
+export interface FillerWordItem {
+  id: string;
+  word: string;
+  cleanWord: string;
+  start: number;
+  end: number;
+  duration: number;
+  tier: 'hesitation' | 'verbal';
+  segmentId: number;
+  confidence: number;
+}
+
 export interface WhisperTranscribeResult {
   success: boolean;
   segments?: WhisperTranscriptSegment[];
+  fillerWords?: FillerWordItem[];
   text?: string;
   error?: string;
 }

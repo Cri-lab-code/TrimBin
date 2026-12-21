@@ -57,16 +57,88 @@ export const WaveformTrack: React.FC<WaveformTrackProps> = React.memo(({
 
     renderedSilenceCuts.forEach((cut) => {
       if (cut.pixelWidth < 1.0) return;
+      const isSpeedup = cut.action === 'speedup';
 
       if (cut.isKept) {
         ctx.fillStyle = 'rgba(5, 150, 105, 0.45)';
+        ctx.fillRect(cut.pixelStart, 0, cut.pixelWidth, height);
+      } else if (isSpeedup) {
+        // Timelapse Speedup: Amber striped hatching
+        ctx.fillStyle = TIMELINE_CANVAS_THEME.waveformSpeedupBg;
+        ctx.fillRect(cut.pixelStart, 0, cut.pixelWidth, height);
+
+        ctx.save();
+        ctx.beginPath();
+        ctx.rect(cut.pixelStart, 0, cut.pixelWidth, height);
+        ctx.clip();
+        ctx.strokeStyle = TIMELINE_CANVAS_THEME.waveformSpeedupStripe;
+        ctx.lineWidth = 1.5;
+        const stripeGap = 8;
+        for (let sx = cut.pixelStart - height; sx < cut.pixelStart + cut.pixelWidth + height; sx += stripeGap) {
+          ctx.beginPath();
+          ctx.moveTo(sx, height);
+          ctx.lineTo(sx + height, 0);
+          ctx.stroke();
+        }
+
+        // Draw speed badge if wide enough
+        if (cut.pixelWidth > 32) {
+          const badgeText = `>> ${cut.speed || 4}x`;
+          ctx.font = 'bold 9px "IBM Plex Mono", monospace';
+          const textWidth = ctx.measureText(badgeText).width;
+          const badgeX = cut.pixelStart + (cut.pixelWidth - textWidth - 8) / 2;
+          const badgeY = midY - 7;
+          ctx.fillStyle = 'rgba(15, 10, 4, 0.88)';
+          ctx.beginPath();
+          ctx.roundRect(badgeX, badgeY, textWidth + 8, 14, 2);
+          ctx.fill();
+          ctx.strokeStyle = TIMELINE_CANVAS_THEME.waveformSpeedupBorder;
+          ctx.lineWidth = 1;
+          ctx.stroke();
+
+          ctx.fillStyle = TIMELINE_CANVAS_THEME.waveformSpeedupText;
+          ctx.textAlign = 'center';
+          ctx.textBaseline = 'middle';
+          ctx.fillText(badgeText, badgeX + (textWidth + 8) / 2, badgeY + 7);
+        }
+        ctx.restore();
+      } else if (cut.sliceType === 'filler') {
+        // AI Hesitation Cut (Ehm, Eee...): Violet tone with micro-badge
+        ctx.fillStyle = 'rgba(126, 34, 206, 0.52)';
+        ctx.fillRect(cut.pixelStart, 0, cut.pixelWidth, height);
+
+        if (cut.pixelWidth > 20) {
+          const badgeText = (cut.fillerWord || 'EHM').toUpperCase();
+          ctx.save();
+          ctx.font = 'bold 8px "IBM Plex Mono", monospace';
+          const textWidth = ctx.measureText(badgeText).width;
+          const badgeX = cut.pixelStart + (cut.pixelWidth - textWidth - 6) / 2;
+          const badgeY = midY - 6;
+          ctx.fillStyle = 'rgba(24, 10, 40, 0.9)';
+          ctx.beginPath();
+          ctx.roundRect(badgeX, badgeY, textWidth + 6, 12, 2);
+          ctx.fill();
+          ctx.strokeStyle = 'rgba(192, 132, 252, 0.8)';
+          ctx.lineWidth = 1;
+          ctx.stroke();
+
+          ctx.fillStyle = 'rgba(233, 213, 255, 0.95)';
+          ctx.textAlign = 'center';
+          ctx.textBaseline = 'middle';
+          ctx.fillText(badgeText, badgeX + (textWidth + 6) / 2, badgeY + 6);
+          ctx.restore();
+        }
       } else {
         ctx.fillStyle = 'rgba(190, 24, 93, 0.45)';
+        ctx.fillRect(cut.pixelStart, 0, cut.pixelWidth, height);
       }
-      ctx.fillRect(cut.pixelStart, 0, cut.pixelWidth, height);
 
       if (cut.isKept) {
         ctx.fillStyle = 'rgba(52, 211, 153, 0.7)';
+      } else if (isSpeedup) {
+        ctx.fillStyle = TIMELINE_CANVAS_THEME.waveformSpeedupBorder;
+      } else if (cut.sliceType === 'filler') {
+        ctx.fillStyle = 'rgba(192, 132, 252, 0.75)';
       } else {
         ctx.fillStyle = 'rgba(244, 63, 94, 0.55)';
       }
@@ -75,13 +147,13 @@ export const WaveformTrack: React.FC<WaveformTrackProps> = React.memo(({
 
       if (cut.isSelected) {
         ctx.save();
-        ctx.strokeStyle = cut.isKept ? TIMELINE_CANVAS_THEME.waveformCutKeptStroke : TIMELINE_CANVAS_THEME.waveformCutCutStroke;
+        ctx.strokeStyle = cut.isKept ? TIMELINE_CANVAS_THEME.waveformCutKeptStroke : (isSpeedup ? TIMELINE_CANVAS_THEME.waveformSpeedupBorder : TIMELINE_CANVAS_THEME.waveformCutCutStroke);
         ctx.lineWidth = 2.5;
-        ctx.shadowColor = cut.isKept ? TIMELINE_CANVAS_THEME.waveformCutKeptGlow : TIMELINE_CANVAS_THEME.waveformCutCutGlow;
+        ctx.shadowColor = cut.isKept ? TIMELINE_CANVAS_THEME.waveformCutKeptGlow : (isSpeedup ? TIMELINE_CANVAS_THEME.waveformSpeedupGlow : TIMELINE_CANVAS_THEME.waveformCutCutGlow);
         ctx.shadowBlur = 10;
         ctx.strokeRect(cut.pixelStart + 0.5, 1, Math.max(3, cut.pixelWidth - 1), height - 2);
 
-        ctx.fillStyle = cut.isKept ? 'rgba(16, 185, 129, 0.28)' : 'rgba(245, 158, 11, 0.28)';
+        ctx.fillStyle = cut.isKept ? 'rgba(16, 185, 129, 0.28)' : (isSpeedup ? 'rgba(245, 158, 11, 0.35)' : 'rgba(245, 158, 11, 0.28)');
         ctx.fillRect(cut.pixelStart + 0.5, 1, Math.max(3, cut.pixelWidth - 1), height - 2);
         ctx.restore();
       }

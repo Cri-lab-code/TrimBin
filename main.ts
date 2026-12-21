@@ -7,6 +7,7 @@ import { registerEngineIpc } from './ipc/engineIpc';
 import { registerExportIpc } from './ipc/exportIpc';
 import { registerMediaProtocol } from './ipc/mediaProtocol';
 import { initTempFileManagerHooks, cleanupStaleTempFiles, cleanupAllTrackedTempFiles } from './tempFileManager';
+import { killAllActiveProcesses } from './processTracker';
 
 // Hardware acceleration & decoder flags
 app.commandLine.appendSwitch('enable-features', 'PlatformHEVCDecoderSupport');
@@ -351,7 +352,12 @@ app.whenReady().then(() => {
   });
 });
 
+app.on('before-quit', () => {
+  killAllActiveProcesses();
+});
+
 app.on('will-quit', () => {
+  killAllActiveProcesses();
   cleanupAllTrackedTempFiles();
 });
 

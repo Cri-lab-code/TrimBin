@@ -13,17 +13,29 @@ export interface ExportIpcOptions {
 
 export function registerExportIpc({ getDefaultOutputDir }: ExportIpcOptions): void {
   ipcMain.handle('analyze-cuts', async (event, payload: AnalyzeCutsPayload) => {
-    return await analyzeCuts(payload, (percent) => {
-      event.sender.send('preview-progress', percent);
-    });
+    return await analyzeCuts(
+      payload,
+      (percent) => {
+        event.sender.send('preview-progress', percent);
+      },
+      (line) => {
+        event.sender.send('command-output', line);
+      }
+    );
   });
 
   ipcMain.handle(
     'generate-preview',
     async (event, payload: { inputFile: string; loudness: number; margin: number }) => {
-      return await generatePreview(payload, (percent) => {
-        event.sender.send('preview-progress', percent);
-      });
+      return await generatePreview(
+        payload,
+        (percent) => {
+          event.sender.send('preview-progress', percent);
+        },
+        (line) => {
+          event.sender.send('command-output', line);
+        }
+      );
     }
   );
 

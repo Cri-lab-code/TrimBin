@@ -214,7 +214,7 @@ export const KnurledKnob: React.FC<KnurledKnobProps> = ({
           <button
             type="button"
             onClick={startEditing}
-            className="w-full h-full px-1.5 py-0.5 rounded-[3px] bg-[var(--bg-inset-sub)] border border-[var(--border-default)] hover:border-amber-500/50 hover:bg-[var(--bg-panel)] transition-all cursor-text shadow-inner group flex items-center justify-center"
+            className="w-full h-full px-1.5 py-0.5 rounded-[3px] bg-[var(--bg-inset-sub)] border border-[var(--border-default)] hover:border-amber-500/50 hover:bg-[var(--bg-panel)] transition-hardware cursor-text shadow-inner group flex items-center justify-center"
             title="Click to edit value"
           >
             <span className="text-[10px] font-mono font-bold text-[var(--text-accent-bright)] group-hover:text-amber-300 tracking-wider truncate">

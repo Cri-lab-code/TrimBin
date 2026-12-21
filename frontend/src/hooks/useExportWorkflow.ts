@@ -4,6 +4,11 @@ import { SilenceSettings, CutRange } from '../types/timeline';
 
 export const getOutputExtension = (format: string, inputPath?: string): string => {
   switch (format) {
+    case 'after-effects':
+    case 'aftereffects':
+      return '.aep';
+    case 'premiere':
+      return '.prproj';
     case 'final-cut-pro':
     case 'resolve-fcpxml':
     case 'davinci-fcpxml':
@@ -12,7 +17,8 @@ export const getOutputExtension = (format: string, inputPath?: string): string =
     case 'davinci-xml':
     case 'resolve':
     case 'resolve-fcp7':
-    case 'premiere':
+    case 'vegas':
+    case 'sony-vegas':
       return '.xml';
     case 'kdenlive':
       return '.kdenlive';
@@ -37,6 +43,7 @@ export interface ExportAlert {
   message: string;
   type: 'normal' | 'error' | 'success' | null;
   filePath?: string;
+  undoAction?: () => void;
 }
 
 export interface UseExportWorkflowProps {
@@ -58,6 +65,8 @@ export interface UseExportWorkflowReturn {
   setVideoQualityCrf: React.Dispatch<React.SetStateAction<number>>;
   audioTrackMode: 'mix' | 'separate';
   setAudioTrackMode: React.Dispatch<React.SetStateAction<'mix' | 'separate'>>;
+  audioNormalize: 'off' | 'ebu' | 'peak';
+  setAudioNormalize: React.Dispatch<React.SetStateAction<'off' | 'ebu' | 'peak'>>;
   openWhenDone: boolean;
   setOpenWhenDone: React.Dispatch<React.SetStateAction<boolean>>;
   commandString: string;
@@ -77,6 +86,7 @@ export function useExportWorkflow({
   const [audioCodec, setAudioCodec] = useState('auto');
   const [videoQualityCrf, setVideoQualityCrf] = useState(21);
   const [audioTrackMode, setAudioTrackMode] = useState<'mix' | 'separate'>('mix');
+  const [audioNormalize, setAudioNormalize] = useState<'off' | 'ebu' | 'peak'>('off');
   const [openWhenDone, setOpenWhenDone] = useState(false);
   const [alert, setAlert] = useState<ExportAlert | null>(null);
 
@@ -89,6 +99,11 @@ export function useExportWorkflow({
     const outName = `${baseName}_edited${baseExt}`;
     const fullOut = exportPath ? `${exportPath}/${outName}` : outName;
 
+    const isAfterEffects = exportAs === 'after-effects' || exportAs === 'aftereffects';
+    if (isAfterEffects) {
+      return `TrimBin After Effects Exporter: Generates Project (.aep) -> "${fullOut}"`;
+    }
+
     const parts = ['auto-editor', `"${selectedFile.path}"`, '--export', exportAs];
 
     if (silenceSettings.isPaddingLinked || silenceSettings.paddingLeft === silenceSettings.paddingRight) {
@@ -96,6 +111,10 @@ export function useExportWorkflow({
     } else {
       parts.push('--margin', `"${silenceSettings.paddingLeft}s,${silenceSettings.paddingRight}s"`);
     }
+
+    const streamParam = (silenceSettings.audioTrackIndex !== undefined && silenceSettings.audioTrackIndex >= 0)
+      ? `,stream=${silenceSettings.audioTrackIndex}`
+      : '';
 
     if (cutRanges.length > 0) {
       parts.push('--edit', 'none');
@@ -107,9 +126,25 @@ export function useExportWorkflow({
         parts.push(`... (+${cutRanges.length - 10} cuts)`);
       }
     } else if (silenceSettings.isAutoThreshold) {
-      parts.push('--edit', 'audio');
+      parts.push('--edit', streamParam ? `audio:stream=${silenceSettings.audioTrackIndex}` : 'audio');
     } else {
-      parts.push('--edit', `audio:threshold=${silenceSettings.threshold}dB`);
+      parts.push('--edit', `audio:threshold=${silenceSettings.threshold}dB${streamParam}`);
+    }
+
+    if (silenceSettings.silenceAction === 'speedup') {
+      parts.push('--when-silent', `speed:${silenceSettings.speedFactor || 4}`);
+    }
+
+    if (silenceSettings.crossDissolveDuration && silenceSettings.crossDissolveDuration > 0) {
+      parts.push('--transition', `dissolve:${silenceSettings.crossDissolveDuration}s`);
+    }
+
+    if (audioTrackMode === 'mix') {
+      parts.push('--mix-audio-streams');
+    }
+
+    if (audioNormalize !== 'off') {
+      parts.push('--audio-normalize', audioNormalize);
     }
 
     if (videoCodec !== 'auto') {
@@ -124,13 +159,13 @@ export function useExportWorkflow({
     parts.push('-o', `"${fullOut}"`);
 
     return parts.join(' ');
-  }, [selectedFile, exportAs, silenceSettings, videoCodec, audioCodec, openWhenDone, exportPath, cutRanges]);
+  }, [selectedFile, exportAs, silenceSettings, videoCodec, audioCodec, audioNormalize, openWhenDone, exportPath, cutRanges]);
 
   const runExport = useCallback(
     async (setIsProcessing: (val: boolean) => void, setProgress: (val: number) => void) => {
       if (!selectedFile) {
         setAlert({
-          message: 'Seleziona prima un file video da elaborare.',
+          message: 'Please select a video file to process first.',
           type: 'error',
         });
         return;
@@ -165,25 +200,42 @@ export function useExportWorkflow({
           outputFilePath: fullOut,
           cutRanges: cutRanges.length > 0 ? cutRanges : undefined,
           customArgs: customExportArgs,
+          silenceAction: silenceSettings.silenceAction,
+          speedFactor: silenceSettings.speedFactor,
+          crossDissolveDuration: silenceSettings.crossDissolveDuration,
+          audioTrackIndex: silenceSettings.audioTrackIndex,
+          audioNormalize,
+          audioTrackMode,
+          timebase: silenceSettings.timebase,
         });
 
         if (result.success) {
+          const isAfterEffects = exportAs === 'after-effects' || exportAs === 'aftereffects';
           const isResolve = exportAs === 'davinci';
+          const isVegas = exportAs === 'vegas' || exportAs === 'sony-vegas';
+          let successMsg = `Export completed successfully! Saved to: ${fullOut}`;
+          if (isAfterEffects) {
+            successMsg = `Exported for Adobe After Effects! Project saved to: ${fullOut}`;
+          } else if (exportAs === 'premiere') {
+            successMsg = `Exported for Adobe Premiere Pro! Project saved to: ${fullOut}`;
+          } else if (isResolve) {
+            successMsg = 'Exported for DaVinci Resolve! In DaVinci: open a project and press Cmd+Shift+I (or drag file into Media Pool).';
+          } else if (isVegas) {
+            successMsg = `Exported for VEGAS Pro! In VEGAS Pro: File > Import > Final Cut Pro 7 / Premiere XML (*.xml). Saved to: ${fullOut}`;
+          }
           setAlert({
-            message: isResolve
-              ? 'Esportato per DaVinci Resolve! In DaVinci: apri un progetto e premi Cmd+Shift+I (o trascina il file nel Media Pool).'
-              : `Esportazione completata con successo! Salvato in: ${fullOut}`,
+            message: successMsg,
             type: 'success',
             filePath: fullOut,
           });
         } else {
           setAlert({
-            message: result.message || "Errore durante l'esportazione.",
+            message: result.message || "Export error occurred.",
             type: 'error',
           });
         }
       } catch (err: unknown) {
-        const message = err instanceof Error ? err.message : "Errore imprevisto durante l'elaborazione.";
+        const message = err instanceof Error ? err.message : "Unexpected error during export.";
         console.error('Export execution error:', err);
         setAlert({
           message,
@@ -193,7 +245,7 @@ export function useExportWorkflow({
         setIsProcessing(false);
       }
     },
-    [selectedFile, exportAs, exportPath, silenceSettings, videoCodec, audioCodec, openWhenDone, cutRanges, audioTrackMode]
+    [selectedFile, exportAs, exportPath, silenceSettings, videoCodec, audioCodec, audioNormalize, openWhenDone, cutRanges, audioTrackMode]
   );
 
   return {
@@ -209,6 +261,8 @@ export function useExportWorkflow({
     setVideoQualityCrf,
     audioTrackMode,
     setAudioTrackMode,
+    audioNormalize,
+    setAudioNormalize,
     openWhenDone,
     setOpenWhenDone,
     commandString,

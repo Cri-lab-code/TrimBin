@@ -6,19 +6,26 @@ import { formatTimestamp } from '@/utils/subtitleParsers';
 export interface TranscriptSegmentRowProps {
   seg: TranscriptSegment;
   isCurrent: boolean;
+  isSelected?: boolean;
   onSeekToTime: (timeSec: number) => void;
+  onSelect?: (seg: TranscriptSegment) => void;
   activeRef?: React.Ref<HTMLDivElement>;
 }
 
 export const TranscriptSegmentRow: React.FC<TranscriptSegmentRowProps> = React.memo(
-  ({ seg, isCurrent, onSeekToTime, activeRef }) => {
+  ({ seg, isCurrent, isSelected = false, onSeekToTime, onSelect, activeRef }) => {
     return (
       <div
         ref={activeRef}
-        onClick={() => onSeekToTime(seg.start || 0)}
+        onClick={() => {
+          onSelect?.(seg);
+          onSeekToTime(seg.start || 0);
+        }}
         style={{ contentVisibility: 'auto', containIntrinsicSize: '40px' }}
-        className={`p-2 rounded-[4px] text-xs cursor-pointer transition-all border ${
-          isCurrent
+        className={`p-2 rounded-[4px] text-xs cursor-pointer transition-hardware border ${
+          isSelected
+            ? 'bg-[var(--accent-amber-subtle)] border-[var(--accent-amber-border)] text-[var(--text-accent-bright)] shadow-sm'
+            : isCurrent
             ? 'bg-[var(--segment-active-bg)] border-[var(--segment-active-border)] text-[var(--text-accent-bright)] shadow-sm'
             : 'bg-[var(--segment-idle-bg)] hover:bg-[var(--segment-idle-hover)] border-[var(--border-default)] text-[var(--text-primary)] shadow-sm'
         }`}
@@ -34,7 +41,7 @@ export const TranscriptSegmentRow: React.FC<TranscriptSegmentRowProps> = React.m
             </span>
           )}
         </div>
-        <p className="leading-snug text-slate-100 font-sans">{seg.text || ''}</p>
+        <p className="leading-snug text-slate-100 font-sans select-text">{seg.text || ''}</p>
       </div>
     );
   }

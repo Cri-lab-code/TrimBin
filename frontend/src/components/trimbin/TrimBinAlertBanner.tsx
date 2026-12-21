@@ -1,10 +1,11 @@
 import React from 'react';
-import { AlertCircle, CheckCircle2, ExternalLink, FolderOpen } from 'lucide-react';
+import { AlertCircle, CheckCircle2, ExternalLink, FolderOpen, RotateCcw } from 'lucide-react';
 
 export interface AlertData {
   message: string;
   type: 'error' | 'success';
   filePath?: string;
+  undoAction?: () => void;
 }
 
 interface TrimBinAlertBannerProps {
@@ -39,6 +40,19 @@ export const TrimBinAlertBanner: React.FC<TrimBinAlertBannerProps> = ({
         </span>
       </div>
       <div className="flex items-center gap-1.5 shrink-0">
+        {alert.undoAction && (
+          <button
+            type="button"
+            onClick={() => {
+              alert.undoAction?.();
+              onDismiss();
+            }}
+            className="px-2.5 py-1 text-[10px] font-mono font-black text-amber-200 bg-[var(--accent-amber-subtle)] border border-[var(--accent-amber-border)] rounded-[4px] hover:text-white flex items-center gap-1 cursor-pointer"
+          >
+            <RotateCcw className="w-3 h-3 text-amber-400" strokeWidth={2.4} />
+            UNDO
+          </button>
+        )}
         {alert.filePath && (
           <>
             <button

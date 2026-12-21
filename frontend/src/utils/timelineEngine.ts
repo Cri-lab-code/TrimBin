@@ -1,5 +1,5 @@
 import { UserClip, ComputedTimelineClip, SilenceSlice, PlayableSegment, CutRange } from '../types/timeline';
-import { SilenceCut } from '@/global';
+import { SilenceCut, FillerWordItem } from '@/global';
 
 let idCounter = 1;
 export const generateId = (prefix: string = 'id'): string => {
@@ -21,7 +21,11 @@ export function createInitialClips(duration: number, fileName: string = 'Video C
 
 export function convertCutsToSilenceSlices(
   silenceCuts: SilenceCut[],
-  duration: number
+  duration: number,
+  options?: {
+    silenceAction?: 'cut' | 'speedup';
+    speedFactor?: number;
+  }
 ): SilenceSlice[] {
   if (duration <= 0) return [];
   if (!silenceCuts || silenceCuts.length === 0) {
@@ -61,6 +65,8 @@ export function convertCutsToSilenceSlices(
       start: parseFloat(cut.inSec.toFixed(3)),
       end: parseFloat(cut.outSec.toFixed(3)),
       isSilent: true,
+      action: options?.silenceAction || 'cut',
+      speed: options?.speedFactor || 4,
     });
 
     currentPos = cut.outSec;
@@ -194,31 +200,58 @@ export function computePlayableSegments(
 export function computeCutRanges(
   clips: UserClip[],
   silenceSlices: SilenceSlice[],
-  duration: number
+  duration: number,
+  options?: {
+    silenceAction?: 'cut' | 'speedup';
+    speedFactor?: number;
+  }
 ): CutRange[] {
   if (duration <= 0) return [];
   const playable = computePlayableSegments(clips, silenceSlices, duration);
+  const deletedClips = clips.filter((c) => c.isDeleted);
+
   if (playable.length === 0) {
+    const isSpeedup = options?.silenceAction === 'speedup';
     return [{
       start: 0,
       end: parseFloat(duration.toFixed(3)),
       duration: parseFloat(duration.toFixed(3)),
       reason: 'silence',
+      action: isSpeedup ? 'speedup' : 'cut',
+      speed: isSpeedup ? (options?.speedFactor || 4) : 99999,
     }];
   }
 
   const cutRanges: CutRange[] = [];
   let currentPos = 0;
 
+  const determineRangeAction = (start: number, end: number): { reason: 'silence' | 'deleted_clip'; action: 'cut' | 'speedup'; speed?: number } => {
+    // If the gap falls entirely inside a user-deleted clip, always cut
+    const isDeletedClip = deletedClips.some((dc) => dc.sourceStart <= start + 0.02 && dc.sourceEnd >= end - 0.02);
+    if (isDeletedClip) {
+      return { reason: 'deleted_clip', action: 'cut' };
+    }
+
+    // Otherwise it's a silence cut
+    const matchedSlice = silenceSlices.find((s) => s.isSilent && s.start <= start + 0.05 && s.end >= end - 0.05);
+    const action = matchedSlice?.action || options?.silenceAction || 'cut';
+    const speed = action === 'speedup' ? (matchedSlice?.speed || options?.speedFactor || 4) : undefined;
+    return { reason: 'silence', action, speed };
+  };
+
   for (const seg of playable) {
     if (seg.start > currentPos + 0.01) {
       const start = parseFloat(currentPos.toFixed(3));
       const end = parseFloat(seg.start.toFixed(3));
+      const dur = parseFloat((end - start).toFixed(3));
+      const { reason, action, speed } = determineRangeAction(start, end);
       cutRanges.push({
         start,
         end,
-        duration: parseFloat((end - start).toFixed(3)),
-        reason: 'silence',
+        duration: dur,
+        reason,
+        action,
+        speed,
       });
     }
     currentPos = Math.max(currentPos, seg.end);
@@ -227,11 +260,15 @@ export function computeCutRanges(
   if (currentPos < duration - 0.01) {
     const start = parseFloat(currentPos.toFixed(3));
     const end = parseFloat(duration.toFixed(3));
+    const dur = parseFloat((end - start).toFixed(3));
+    const { reason, action, speed } = determineRangeAction(start, end);
     cutRanges.push({
       start,
       end,
-      duration: parseFloat((end - start).toFixed(3)),
-      reason: 'silence',
+      duration: dur,
+      reason,
+      action,
+      speed,
     });
   }
 
@@ -286,4 +323,175 @@ export function toggleDeleteClip(
     }
     return c;
   });
+}
+
+/**
+ * Reverts any filler cut slices back to normal speech and merges adjacent speech slices.
+ */
+export function removeFillerCutsFromTimeline(slices: SilenceSlice[]): SilenceSlice[] {
+  if (!slices || slices.length === 0) return [];
+
+  const converted = slices.map((s) => {
+    if (s.sliceType === 'filler') {
+      return {
+        ...s,
+        isSilent: false,
+        sliceType: undefined,
+        fillerWord: undefined,
+        action: undefined,
+      };
+    }
+    return s;
+  });
+
+  const merged: SilenceSlice[] = [];
+  for (const s of converted) {
+    if (merged.length === 0) {
+      merged.push({ ...s });
+    } else {
+      const prev = merged[merged.length - 1];
+      if (
+        prev.isSilent === s.isSilent &&
+        (!prev.isSilent || (prev.action === s.action && prev.isKept === s.isKept))
+      ) {
+        prev.end = Math.max(prev.end, s.end);
+      } else {
+        merged.push({ ...s });
+      }
+    }
+  }
+  return merged;
+}
+
+/**
+ * Non-destructively injects vocal hesitation cuts (ehm, eee, uhm...) into the timeline's silence slices.
+ */
+export function injectFillerCutsIntoTimeline(
+  currentSlices: SilenceSlice[],
+  fillerWords: FillerWordItem[],
+  options?: {
+    padding?: number;
+    mode?: 'hesitations_only' | 'all_fillers';
+    silenceAction?: 'cut' | 'speedup';
+  }
+): {
+  slices: SilenceSlice[];
+  appliedCount: number;
+  totalSavedSeconds: number;
+} {
+  if (!currentSlices || currentSlices.length === 0) {
+    return { slices: currentSlices, appliedCount: 0, totalSavedSeconds: 0 };
+  }
+
+  // Always start from cleaned slices to avoid duplicate cuts on re-runs
+  const baseSlices = removeFillerCutsFromTimeline(currentSlices);
+  if (!fillerWords || fillerWords.length === 0) {
+    return { slices: baseSlices, appliedCount: 0, totalSavedSeconds: 0 };
+  }
+
+  const mode = options?.mode || 'hesitations_only';
+  const padding = options?.padding ?? 0.01;
+
+  const validFillers = fillerWords
+    .filter((f) => {
+      if (mode === 'hesitations_only') return f.tier === 'hesitation';
+      return true;
+    })
+    .map((f) => ({
+      word: f.word || f.cleanWord,
+      start: Math.max(0, parseFloat((f.start - padding).toFixed(3))),
+      end: parseFloat((f.end + padding).toFixed(3)),
+    }))
+    .filter((f) => f.end > f.start)
+    .sort((a, b) => a.start - b.start);
+
+  if (validFillers.length === 0) {
+    return { slices: baseSlices, appliedCount: 0, totalSavedSeconds: 0 };
+  }
+
+  let workingSlices = [...baseSlices];
+  let appliedCount = 0;
+  let totalSavedSeconds = 0;
+
+  for (const filler of validFillers) {
+    const nextSlices: SilenceSlice[] = [];
+    let fillerConsumed = false;
+
+    for (const slice of workingSlices) {
+      if (slice.isSilent) {
+        nextSlices.push(slice);
+        continue;
+      }
+
+      // Check overlap with speech slice
+      const overlapStart = Math.max(slice.start, filler.start);
+      const overlapEnd = Math.min(slice.end, filler.end);
+
+      if (overlapEnd - overlapStart >= 0.03) {
+        fillerConsumed = true;
+        const saved = overlapEnd - overlapStart;
+        totalSavedSeconds += saved;
+
+        // 1. Speech preceding the filler
+        if (overlapStart - slice.start >= 0.02) {
+          nextSlices.push({
+            id: generateId('speech'),
+            start: parseFloat(slice.start.toFixed(3)),
+            end: parseFloat(overlapStart.toFixed(3)),
+            isSilent: false,
+          });
+        }
+
+        // 2. The cut filler slice
+        nextSlices.push({
+          id: generateId('filler'),
+          start: parseFloat(overlapStart.toFixed(3)),
+          end: parseFloat(overlapEnd.toFixed(3)),
+          isSilent: true,
+          sliceType: 'filler',
+          fillerWord: filler.word,
+          action: options?.silenceAction || 'cut',
+        });
+
+        // 3. Speech trailing the filler
+        if (slice.end - overlapEnd >= 0.02) {
+          nextSlices.push({
+            id: generateId('speech'),
+            start: parseFloat(overlapEnd.toFixed(3)),
+            end: parseFloat(slice.end.toFixed(3)),
+            isSilent: false,
+          });
+        }
+      } else {
+        nextSlices.push(slice);
+      }
+    }
+
+    if (fillerConsumed) {
+      appliedCount++;
+    }
+    workingSlices = nextSlices;
+  }
+
+  workingSlices.sort((a, b) => a.start - b.start);
+
+  const cleanMerged: SilenceSlice[] = [];
+  for (const s of workingSlices) {
+    if (cleanMerged.length === 0) {
+      cleanMerged.push({ ...s });
+    } else {
+      const prev = cleanMerged[cleanMerged.length - 1];
+      if (!prev.isSilent && !s.isSilent) {
+        prev.end = Math.max(prev.end, s.end);
+      } else {
+        cleanMerged.push({ ...s });
+      }
+    }
+  }
+
+  return {
+    slices: cleanMerged,
+    appliedCount,
+    totalSavedSeconds: parseFloat(totalSavedSeconds.toFixed(2)),
+  };
 }

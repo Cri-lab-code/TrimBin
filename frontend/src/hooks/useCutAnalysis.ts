@@ -1,7 +1,7 @@
 import { useState, useCallback, RefObject } from 'react';
-import { SelectedFile } from '@/global';
+import { SelectedFile, FillerWordItem } from '@/global';
 import { SilenceSettings, SilenceSlice } from '../types/timeline';
-import { convertCutsToSilenceSlices } from '../utils/timelineEngine';
+import { convertCutsToSilenceSlices, injectFillerCutsIntoTimeline } from '../utils/timelineEngine';
 import { calibrateAudioSilence } from '../utils/audioCalibration';
 
 interface UseCutAnalysisOptions {
@@ -16,6 +16,10 @@ interface UseCutAnalysisOptions {
   videoRef: RefObject<HTMLVideoElement | null>;
   setSourceCurrentTime: (time: number) => void;
   setAlert: (alert: { message: string; type: 'error' | 'success'; filePath?: string } | null) => void;
+  isFillerCutsActive?: boolean;
+  cachedFillerWords?: FillerWordItem[];
+  fillerMode?: 'hesitations_only' | 'all_fillers';
+  setFillerStats?: (stats: { count: number; savedSec: number } | null) => void;
 }
 
 export const useCutAnalysis = ({
@@ -30,10 +34,21 @@ export const useCutAnalysis = ({
   videoRef,
   setSourceCurrentTime,
   setAlert,
+  isFillerCutsActive = false,
+  cachedFillerWords = [],
+  fillerMode = 'hesitations_only',
+  setFillerStats,
 }: UseCutAnalysisOptions) => {
   const [isAnalyzing, setIsAnalyzing] = useState<boolean>(false);
-  const [analysisProgress, setAnalysisProgress] = useState<number>(0);
+  const [analysisProgress, setAnalysisProgressState] = useState<number>(0);
   const [isCalibrating, setIsCalibrating] = useState<boolean>(false);
+
+  const setAnalysisProgress = useCallback((next: number) => {
+    setAnalysisProgressState((prev) => {
+      if (next <= 0 || next >= 100) return Math.max(0, Math.min(100, next));
+      return Math.max(prev, Math.min(100, next));
+    });
+  }, []);
 
   const handleAnalyzeCuts = useCallback(
     async (isInitialBaseline: boolean = false, overrideFilePath?: string) => {
@@ -41,7 +56,7 @@ export const useCutAnalysis = ({
       if (!targetPath) return;
 
       setIsAnalyzing(true);
-      setAnalysisProgress(10);
+      setAnalysisProgressState(5);
 
       try {
         const res = await window.electron.analyzeCuts({
@@ -56,11 +71,25 @@ export const useCutAnalysis = ({
           setFps(res.timeline.fps || 30);
           const dur = sourceDuration > 0 ? sourceDuration : res.timeline.originalDuration;
 
-          const slices = convertCutsToSilenceSlices(res.timeline.silenceCuts, dur);
+          const rawSlices = convertCutsToSilenceSlices(res.timeline.silenceCuts, dur, {
+            silenceAction: silenceSettings.silenceAction,
+            speedFactor: silenceSettings.speedFactor,
+          });
+          let finalSlices = rawSlices;
+          if (isFillerCutsActive && cachedFillerWords && cachedFillerWords.length > 0) {
+            const fillerRes = injectFillerCutsIntoTimeline(rawSlices, cachedFillerWords, {
+              padding: 0.01,
+              mode: fillerMode || 'hesitations_only',
+              silenceAction: silenceSettings.silenceAction,
+            });
+            finalSlices = fillerRes.slices;
+            setFillerStats?.({ count: fillerRes.appliedCount, savedSec: fillerRes.totalSavedSeconds });
+          }
+
           if (isInitialBaseline) {
-            setInitialSilenceAnalysis(slices);
+            setInitialSilenceAnalysis(finalSlices);
           } else {
-            setSilenceAnalysis(slices);
+            setSilenceAnalysis(finalSlices);
           }
           setSmartSkipOn(true);
 
@@ -91,6 +120,10 @@ export const useCutAnalysis = ({
       videoRef,
       setSourceCurrentTime,
       setAlert,
+      isFillerCutsActive,
+      cachedFillerWords,
+      fillerMode,
+      setFillerStats,
     ]
   );
 
@@ -103,7 +136,8 @@ export const useCutAnalysis = ({
       await new Promise((resolve) => setTimeout(resolve, 25));
 
       try {
-        const calibration = await calibrateAudioSilence(targetPath);
+        const currentPadding = silenceSettings.paddingLeft ?? 0.20;
+        const calibration = await calibrateAudioSilence(targetPath, currentPadding);
         const roundedDb = typeof calibration === 'object' ? calibration.db : Math.round(calibration);
 
         const newSettings = {
@@ -114,7 +148,7 @@ export const useCutAnalysis = ({
         setSilenceSettings(newSettings);
 
         setIsAnalyzing(true);
-        setAnalysisProgress(15);
+        setAnalysisProgressState(10);
 
         try {
           const res = await window.electron.analyzeCuts({
@@ -128,12 +162,25 @@ export const useCutAnalysis = ({
           if (res.success && res.timeline) {
             setFps(res.timeline.fps || 30);
             const dur = sourceDuration > 0 ? sourceDuration : res.timeline.originalDuration;
-            const slices = convertCutsToSilenceSlices(res.timeline.silenceCuts, dur);
+            const rawSlices = convertCutsToSilenceSlices(res.timeline.silenceCuts, dur, {
+              silenceAction: newSettings.silenceAction,
+              speedFactor: newSettings.speedFactor,
+            });
+            let finalSlices = rawSlices;
+            if (isFillerCutsActive && cachedFillerWords && cachedFillerWords.length > 0) {
+              const fillerRes = injectFillerCutsIntoTimeline(rawSlices, cachedFillerWords, {
+                padding: 0.01,
+                mode: fillerMode || 'hesitations_only',
+                silenceAction: newSettings.silenceAction,
+              });
+              finalSlices = fillerRes.slices;
+              setFillerStats?.({ count: fillerRes.appliedCount, savedSec: fillerRes.totalSavedSeconds });
+            }
 
             if (isInitialBaseline) {
-              setInitialSilenceAnalysis(slices);
+              setInitialSilenceAnalysis(finalSlices);
             } else {
-              setSilenceAnalysis(slices);
+              setSilenceAnalysis(finalSlices);
             }
             setSmartSkipOn(true);
 
@@ -173,6 +220,10 @@ export const useCutAnalysis = ({
       videoRef,
       setSourceCurrentTime,
       setAlert,
+      isFillerCutsActive,
+      cachedFillerWords,
+      fillerMode,
+      setFillerStats,
     ]
   );
 

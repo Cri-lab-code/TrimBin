@@ -7,6 +7,8 @@ export interface CalibrationResult {
   linear: number;
   meanVolume?: number;
   maxVolume?: number;
+  noiseFloor?: number;
+  compensatedPadding?: number;
 }
 
 export function dbToLinear(db: number): number {
@@ -27,7 +29,8 @@ export function formatLinearAmplitude(db: number): string {
 export function calculateOptimalSilenceThreshold(
   audioSource: AudioBuffer | { getChannelData: (ch: number) => Float32Array; sampleRate: number } | Float32Array,
   sampleRate: number = 44100,
-  windowSizeMs: number = 50
+  windowSizeMs: number = 50,
+  paddingSec: number = 0.20
 ): CalibrationResult {
   let channelData: Float32Array;
   let sRate = sampleRate;
@@ -113,36 +116,46 @@ export function calculateOptimalSilenceThreshold(
 
   const rawOtsuDb = dbMin + (bestBin / numBins) * (dbMax - dbMin);
 
-  const optimalDb = Math.max(-50, Math.min(-15, Math.round(rawOtsuDb + 5)));
+  // Padding compensation adjustment:
+  // Tight padding (<0.15s) requires more conservative threshold (-3dB)
+  // Generous padding (>0.25s) allows higher threshold (+2dB)
+  const paddingOffset = paddingSec < 0.15 ? -3 : paddingSec > 0.25 ? +2 : 0;
+
+  const optimalDb = Math.max(-50, Math.min(-15, Math.round(rawOtsuDb + 5 + paddingOffset)));
   const optimalLinear = parseFloat(dbToLinear(optimalDb).toFixed(4));
 
   return {
     db: optimalDb,
     linear: optimalLinear,
+    noiseFloor: Math.round(rawOtsuDb),
+    compensatedPadding: paddingSec,
   };
 }
 
 export async function calibrateAudioSilence(
   mediaSource: string | File | AudioBuffer | Float32Array,
+  paddingSec: number = 0.20,
   audioContext?: AudioContext
 ): Promise<CalibrationResult> {
   if (mediaSource instanceof Float32Array) {
-    return calculateOptimalSilenceThreshold(mediaSource);
+    return calculateOptimalSilenceThreshold(mediaSource, 44100, 50, paddingSec);
   }
 
   if (typeof AudioBuffer !== 'undefined' && mediaSource instanceof AudioBuffer) {
-    return calculateOptimalSilenceThreshold(mediaSource);
+    return calculateOptimalSilenceThreshold(mediaSource, mediaSource.sampleRate, 50, paddingSec);
   }
 
   if (typeof mediaSource === 'string' && typeof window !== 'undefined' && window.electron?.analyzeAudioLevels) {
     try {
-      const res = await window.electron.analyzeAudioLevels(mediaSource);
+      const res = await window.electron.analyzeAudioLevels(mediaSource, paddingSec);
       if (res && res.success && res.suggestedThreshold !== undefined) {
         return {
           db: res.suggestedThreshold,
           linear: parseFloat(dbToLinear(res.suggestedThreshold).toFixed(4)),
           meanVolume: res.meanVolume,
           maxVolume: res.maxVolume,
+          noiseFloor: res.noiseFloor,
+          compensatedPadding: paddingSec,
         };
       }
     } catch (err) {
@@ -162,14 +175,14 @@ export async function calibrateAudioSilence(
     } else if (mediaSource instanceof File) {
       arrayBuffer = await mediaSource.arrayBuffer();
     } else {
-      return { db: -34, linear: 0.02 };
+      return { db: -34, linear: 0.02, compensatedPadding: paddingSec };
     }
 
     const audioBuffer = await ctx.decodeAudioData(arrayBuffer);
-    return calculateOptimalSilenceThreshold(audioBuffer);
+    return calculateOptimalSilenceThreshold(audioBuffer, audioBuffer.sampleRate, 50, paddingSec);
   } catch (err) {
     console.warn('Web Audio decode failed:', err);
-    return { db: -34, linear: 0.02 };
+    return { db: -34, linear: 0.02, compensatedPadding: paddingSec };
   } finally {
     if (!audioContext && ctx && ctx.state !== 'closed') {
       ctx.close().catch(() => {});

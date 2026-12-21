@@ -10,10 +10,13 @@ import {
   Trash2,
   FileAudio,
 } from 'lucide-react';
-import { TranscriptSegment, TranscribeProgressData } from '@/global';
+import { TranscriptSegment, TranscribeProgressData, FillerWordItem } from '@/global';
 import { formatTimestamp, buildSrtContent, buildVttContent } from '@/utils/subtitleParsers';
 import { TranscribeErrorBoundary } from './transcribe/TranscribeErrorBoundary';
 import { TranscriptSegmentRow } from './transcribe/TranscriptSegmentRow';
+import { LanguagePicker } from './LanguagePicker';
+import { ConsoleTooltip } from './ui/ConsoleTooltip';
+import { Scissors, RotateCcw, Crosshair } from 'lucide-react';
 
 export interface TranscribePanelProps {
   selectedFile: { name: string; path: string } | null;
@@ -22,6 +25,7 @@ export interface TranscribePanelProps {
   onSeekToTime: (timeSec: number) => void;
   transcriptSegments?: TranscriptSegment[];
   onTranscriptSegmentsChange: (segments: TranscriptSegment[]) => void;
+  onFillerWordsChange?: (fillers: FillerWordItem[]) => void;
   transcriptModel: 'tiny' | 'base' | 'turbo';
   onTranscriptModelChange: (model: 'tiny' | 'base' | 'turbo') => void;
   transcriptLanguage: string;
@@ -31,6 +35,9 @@ export interface TranscribePanelProps {
   transcriptProgress: number;
   onTranscriptProgressChange: (prog: number) => void;
   onResetTranscript: () => void;
+  onCutTimeRange?: (startSec: number, endSec: number, label?: string) => boolean;
+  onRestoreTimeRange?: (startSec: number, endSec: number) => boolean;
+  onShowUndoToast?: (message: string) => void;
 }
 
 const TranscribePanelInternal: React.FC<TranscribePanelProps> = ({
@@ -40,6 +47,7 @@ const TranscribePanelInternal: React.FC<TranscribePanelProps> = ({
   onSeekToTime,
   transcriptSegments = [],
   onTranscriptSegmentsChange,
+  onFillerWordsChange,
   transcriptModel,
   onTranscriptModelChange,
   transcriptLanguage,
@@ -49,11 +57,15 @@ const TranscribePanelInternal: React.FC<TranscribePanelProps> = ({
   transcriptProgress,
   onTranscriptProgressChange,
   onResetTranscript,
+  onCutTimeRange,
+  onRestoreTimeRange,
+  onShowUndoToast,
 }) => {
   const [isTranscribing, setIsTranscribing] = useState<boolean>(false);
   const [searchQuery, setSearchQuery] = useState<string>('');
   const [copied, setCopied] = useState<boolean>(false);
   const [savedNotice, setSavedNotice] = useState<string | null>(null);
+  const [selectedSegment, setSelectedSegment] = useState<TranscriptSegment | null>(null);
 
   const activeSegmentRef = useRef<HTMLDivElement | null>(null);
 
@@ -135,6 +147,31 @@ const TranscribePanelInternal: React.FC<TranscribePanelProps> = ({
     onResetTranscript();
     setSearchQuery('');
     setSavedNotice(null);
+    setSelectedSegment(null);
+  };
+
+  const handleCutSelectedSegment = () => {
+    if (!selectedSegment || !onCutTimeRange) return;
+    const ok = onCutTimeRange(
+      selectedSegment.start || 0,
+      selectedSegment.end || 0,
+      selectedSegment.text?.slice(0, 18) || 'segment'
+    );
+    if (ok) {
+      onShowUndoToast?.(
+        `Cut transcript segment [${formatTimestamp(selectedSegment.start)} → ${formatTimestamp(selectedSegment.end)}]`
+      );
+    }
+  };
+
+  const handleRestoreSelectedSegment = () => {
+    if (!selectedSegment || !onRestoreTimeRange) return;
+    const ok = onRestoreTimeRange(selectedSegment.start || 0, selectedSegment.end || 0);
+    if (ok) {
+      onShowUndoToast?.(
+        `Restored transcript segment [${formatTimestamp(selectedSegment.start)} → ${formatTimestamp(selectedSegment.end)}]`
+      );
+    }
   };
 
   const filteredSegments = useMemo(() => {
@@ -244,7 +281,7 @@ const TranscribePanelInternal: React.FC<TranscribePanelProps> = ({
               type="button"
               disabled={isTranscribing}
               onClick={() => onTranscriptModelChange('tiny')}
-              className={`h-5 text-[9px] font-mono font-bold transition-all cursor-pointer ${
+              className={`h-5 text-[9px] font-mono font-bold transition-hardware cursor-pointer ${
                 transcriptModel === 'tiny'
                   ? 'chip-badge-accent font-black'
                   : 'bg-[var(--bg-panel-sub)] text-[var(--text-secondary)] hover:text-white'
@@ -256,7 +293,7 @@ const TranscribePanelInternal: React.FC<TranscribePanelProps> = ({
               type="button"
               disabled={isTranscribing}
               onClick={() => onTranscriptModelChange('base')}
-              className={`h-5 text-[9px] font-mono font-bold transition-all cursor-pointer ${
+              className={`h-5 text-[9px] font-mono font-bold transition-hardware cursor-pointer ${
                 transcriptModel === 'base'
                   ? 'chip-badge-accent font-black'
                   : 'bg-[var(--bg-panel-sub)] text-[var(--text-secondary)] hover:text-white'
@@ -268,7 +305,7 @@ const TranscribePanelInternal: React.FC<TranscribePanelProps> = ({
               type="button"
               disabled={isTranscribing}
               onClick={() => onTranscriptModelChange('turbo')}
-              className={`h-5 text-[9px] font-mono font-bold transition-all cursor-pointer ${
+              className={`h-5 text-[9px] font-mono font-bold transition-hardware cursor-pointer ${
                 transcriptModel === 'turbo'
                   ? 'chip-badge-accent font-black'
                   : 'bg-[var(--bg-panel-sub)] text-[var(--text-secondary)] hover:text-white'
@@ -279,26 +316,16 @@ const TranscribePanelInternal: React.FC<TranscribePanelProps> = ({
           </div>
         </div>
 
-        {/* Language Selector Dropdown */}
+        {/* Searchable Language Picker Popover */}
         <div>
           <label className="text-[8.5px] font-mono font-bold text-[var(--text-secondary)] uppercase block mb-1">
             SPOKEN LANGUAGE
           </label>
-          <select
+          <LanguagePicker
             value={transcriptLanguage}
             disabled={isTranscribing}
-            onChange={(e) => onTranscriptLanguageChange(e.target.value)}
-            className="w-full panel-inset border border-[var(--border-subtle)] rounded-[2px] px-2 py-1 text-xs font-mono font-bold text-slate-200 outline-none shadow-inner"
-          >
-            <option value="auto">Auto-Detect Language</option>
-            <option value="en">English (en)</option>
-            <option value="it">Italian (it)</option>
-            <option value="es">Spanish (es)</option>
-            <option value="fr">French (fr)</option>
-            <option value="de">German (de)</option>
-            <option value="pt">Portuguese (pt)</option>
-            <option value="ja">Japanese (ja)</option>
-          </select>
+            onChange={onTranscriptLanguageChange}
+          />
         </div>
 
         {/* Master Engage Whisper Engine Push-Switch */}
@@ -371,13 +398,18 @@ const TranscribePanelInternal: React.FC<TranscribePanelProps> = ({
         {/* Progress Bar */}
         <div className="panel-inset h-2 p-0.5 rounded-[3px] border border-[var(--border-default)] overflow-hidden">
           <div
-            className={`h-full rounded-[2px] transition-all duration-300 ${
+            className={`h-full rounded-[2px] transition-transform duration-200 origin-left ${
               transcriptStatusText.toLowerCase().includes('error') ||
               transcriptStatusText.toLowerCase().includes('non trovat')
                 ? 'bg-gradient-to-r from-rose-600 via-rose-500 to-rose-400 shadow-glow-rose'
                 : 'bg-gradient-to-r from-amber-600 via-amber-500 to-amber-400 shadow-glow-amber'
             }`}
-            style={{ width: `${Math.max(transcriptProgress > 0 ? 5 : 0, transcriptProgress)}%` }}
+            style={{
+              transform: `scaleX(${Math.max(
+                transcriptProgress > 0 ? 0.05 : 0,
+                Math.min(1, transcriptProgress / 100)
+              )})`,
+            }}
           />
         </div>
       </div>
@@ -410,6 +442,49 @@ const TranscribePanelInternal: React.FC<TranscribePanelProps> = ({
           </div>
         )}
 
+        {/* In-Context Segment Action Toolbar */}
+        {selectedSegment && (
+          <div className="flex items-center justify-between gap-1 px-1.5 py-1 rounded-[3px] panel-inset border border-[var(--accent-amber-border)]">
+            <span className="text-[8.5px] font-mono text-amber-300 truncate">
+              {formatTimestamp(selectedSegment.start)}
+            </span>
+            <div className="flex items-center gap-1 shrink-0">
+              <ConsoleTooltip label="Jump Playhead to Segment Start" delay={200} placement="top">
+                <button
+                  type="button"
+                  onClick={() => onSeekToTime(selectedSegment.start || 0)}
+                  className="btn-tactile h-5 px-1.5 text-[8px] gap-1"
+                >
+                  <Crosshair className="w-2.5 h-2.5 text-amber-400" strokeWidth={2.4} />
+                  <span>Jump to TC</span>
+                </button>
+              </ConsoleTooltip>
+              <ConsoleTooltip label="Cut This Segment in Timeline" delay={200} placement="top">
+                <button
+                  type="button"
+                  disabled={!onCutTimeRange}
+                  onClick={handleCutSelectedSegment}
+                  className="btn-tactile h-5 px-1.5 text-[8px] gap-1 disabled:opacity-35"
+                >
+                  <Scissors className="w-2.5 h-2.5 text-rose-400" strokeWidth={2.4} />
+                  <span>Cut</span>
+                </button>
+              </ConsoleTooltip>
+              <ConsoleTooltip label="Restore Cuts Inside Segment" delay={200} placement="top">
+                <button
+                  type="button"
+                  disabled={!onRestoreTimeRange}
+                  onClick={handleRestoreSelectedSegment}
+                  className="btn-tactile h-5 px-1.5 text-[8px] gap-1 disabled:opacity-35"
+                >
+                  <RotateCcw className="w-2.5 h-2.5 text-emerald-400" strokeWidth={2.4} />
+                  <span>Restore</span>
+                </button>
+              </ConsoleTooltip>
+            </div>
+          </div>
+        )}
+
         {/* Transcript Rows Box (Recessed Well) */}
         <div
           onScroll={handleTranscriptScroll}
@@ -423,6 +498,8 @@ const TranscribePanelInternal: React.FC<TranscribePanelProps> = ({
                     key={`seg-${seg.id}`}
                     seg={seg}
                     isCurrent={activeSegmentId === seg.id}
+                    isSelected={selectedSegment?.id === seg.id}
+                    onSelect={setSelectedSegment}
                     onSeekToTime={onSeekToTime}
                     activeRef={activeSegmentId === seg.id ? activeSegmentRef : undefined}
                   />
@@ -469,7 +546,7 @@ const TranscribePanelInternal: React.FC<TranscribePanelProps> = ({
             type="button"
             disabled={safeSegments.length === 0}
             onClick={handleExportSrt}
-            className="py-1 px-1.5 text-[10px] font-mono font-bold gap-1 bg-[var(--bg-panel-sub)] border border-slate-700/60 text-slate-300 hover:bg-[var(--bg-panel-hover)] hover:text-white rounded-[4px] cursor-pointer flex items-center justify-center transition-all disabled:opacity-30"
+            className="py-1 px-1.5 text-[10px] font-mono font-bold gap-1 bg-[var(--bg-panel-sub)] border border-slate-700/60 text-slate-300 hover:bg-[var(--bg-panel-hover)] hover:text-white rounded-[4px] cursor-pointer flex items-center justify-center transition-hardware disabled:opacity-30"
             title="Export SubRip subtitles (.srt)"
           >
             <Download className="w-3 h-3 text-amber-400" strokeWidth={2.4} />
@@ -480,7 +557,7 @@ const TranscribePanelInternal: React.FC<TranscribePanelProps> = ({
             type="button"
             disabled={safeSegments.length === 0}
             onClick={handleExportVtt}
-            className="py-1 px-1.5 text-[10px] font-mono font-bold gap-1 bg-[var(--bg-panel-sub)] border border-slate-700/60 text-slate-300 hover:bg-[var(--bg-panel-hover)] hover:text-white rounded-[4px] cursor-pointer flex items-center justify-center transition-all disabled:opacity-30"
+            className="py-1 px-1.5 text-[10px] font-mono font-bold gap-1 bg-[var(--bg-panel-sub)] border border-slate-700/60 text-slate-300 hover:bg-[var(--bg-panel-hover)] hover:text-white rounded-[4px] cursor-pointer flex items-center justify-center transition-hardware disabled:opacity-30"
             title="Export WebVTT subtitles (.vtt)"
           >
             <Download className="w-3 h-3 text-amber-400" strokeWidth={2.4} />
@@ -491,7 +568,7 @@ const TranscribePanelInternal: React.FC<TranscribePanelProps> = ({
             type="button"
             disabled={safeSegments.length === 0}
             onClick={handleCopyText}
-            className="py-1 px-1.5 text-[10px] font-mono font-bold gap-1 bg-[var(--bg-panel-sub)] border border-slate-700/60 text-slate-300 hover:bg-[var(--bg-panel-hover)] hover:text-white rounded-[4px] cursor-pointer flex items-center justify-center transition-all disabled:opacity-30"
+            className="py-1 px-1.5 text-[10px] font-mono font-bold gap-1 bg-[var(--bg-panel-sub)] border border-slate-700/60 text-slate-300 hover:bg-[var(--bg-panel-hover)] hover:text-white rounded-[4px] cursor-pointer flex items-center justify-center transition-hardware disabled:opacity-30"
             title="Copy full text to clipboard"
           >
             {copied ? (

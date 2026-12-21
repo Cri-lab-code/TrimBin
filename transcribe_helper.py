@@ -8,6 +8,22 @@ import string
 import argparse
 import time
 import threading
+import ssl
+import re
+
+# Fix macOS and Windows SSL certificate verification failures when downloading Whisper models
+# (caused by missing Python root certificates, corporate proxies, or antivirus SSL inspection)
+try:
+    import certifi
+    ssl._create_default_https_context = lambda: ssl.create_default_context(cafile=certifi.where())
+except Exception:
+    pass
+
+def enable_unverified_ssl():
+    try:
+        ssl._create_default_https_context = ssl._create_unverified_context
+    except Exception:
+        pass
 
 # Platform-aware environment and path setup
 if sys.platform == "win32":
@@ -75,6 +91,53 @@ current_path = os.environ.get("PATH", "")
 if valid_extra_paths:
     os.environ["PATH"] = os.pathsep.join(valid_extra_paths) + (os.pathsep + current_path if current_path else "")
 
+
+# Regex pattern to catch genuine prolonged hesitation stalls (e.g. ehmm, uhmmm, eeeee, mmmm, hmmm)
+# Strictly excludes ambiguous short particles (eh, ah, oh, ih, mh) to protect natural speech.
+HESITATION_PATTERN = re.compile(
+    r"^(?:e+h+m+|u+h+m+|e{3,}|u{3,}|m{3,}|h+m{2,}|m{2,}h+)$"
+)
+
+HESITATION_WORDS = {
+    # Italian vocalizations & prolonged hesitations (unambiguous vocal stall sounds)
+    "ehm", "ehmm", "ehmmm", "ehmmmm",
+    "uhm", "uhmm", "uhmmm", "uhmmmm",
+    "eee", "eeee", "eeeee", "eeeeee",
+    "mmm", "mmmm", "mmh", "mmmh", "mhm", "mhmm",
+    "hmm", "hmmm", "hmmmm",
+
+    # English vocalizations
+    "um", "umm", "ummm", "ummmm",
+    "erm", "ermm", "ermmm",
+    "mm-hmm",
+
+    # French
+    "euh", "euhh", "euhhh",
+
+    # German
+    "ähm", "äähm", "öhm",
+
+    # Spanish
+    "em", "emm",
+}
+
+VERBAL_FILLER_WORDS = {
+    # Italian conversational particles (strictly non-essential, opt-in only)
+    "cioè", "cioe",
+    "praticamente",
+
+    # English
+    "basically",
+    "literally",
+}
+
+LANGUAGE_PROMPTS = {
+    "it": "Trascrizione audio con esitazioni vocali: ehm, uhm, eee, mmh.",
+    "en": "Audio transcription with vocal hesitations: um, uh, erm, hmm.",
+    "es": "Transcripción de audio con dudas: em, mmm.",
+    "fr": "Transcription audio avec hésitations: euh, mmm.",
+    "de": "Audio-Transkription mit Verzögerungen: äh, ähm, öhm.",
+}
 
 def report_progress(percent, message):
     print(f"PROGRESS:{percent}:{message}", flush=True)
@@ -197,7 +260,18 @@ def main():
         try:
             model = whisper.load_model(model_name)
         except Exception as load_err:
-            if model_name in ["turbo", "large-v3-turbo"]:
+            err_str = str(load_err)
+            if "CERTIFICATE_VERIFY_FAILED" in err_str or "SSL" in err_str or "certificate" in err_str.lower() or "urlopen" in err_str:
+                report_progress(19, "SSL certificate check failed, retrying model download with bypass...")
+                enable_unverified_ssl()
+                try:
+                    model = whisper.load_model(model_name)
+                except Exception as retry_err:
+                    if model_name in ["turbo", "large-v3-turbo"]:
+                        model = whisper.load_model("base")
+                    else:
+                        raise retry_err
+            elif model_name in ["turbo", "large-v3-turbo"]:
                 model_name = "medium"
                 report_progress(19, "Fallback to medium neural model...")
                 model = whisper.load_model(model_name)
@@ -211,12 +285,18 @@ def main():
             "fp16": False,
             "verbose": False,
             "condition_on_previous_text": False,
+            "word_timestamps": True,
             "no_speech_threshold": 0.6,
             "logprob_threshold": -1.0,
             "compression_ratio_threshold": 2.4,
         }
         if language and language not in ["auto", "Auto-Detect"]:
             kwargs["language"] = language
+            prompt_key = language.lower()[:2]
+            if prompt_key in LANGUAGE_PROMPTS:
+                kwargs["initial_prompt"] = LANGUAGE_PROMPTS[prompt_key]
+        else:
+            kwargs["initial_prompt"] = "Audio transcription with vocal hesitations: ehm, uhm, eee, um, erm, hmm."
 
         start_t = time.time()
         result = model.transcribe(input_file, **kwargs)
@@ -229,6 +309,9 @@ def main():
         valid_id = 1
         junk_chars = string.punctuation + " \t\n…·•~"
 
+        detected_fillers = []
+        filler_count = 0
+
         for seg in raw_segments:
             t = (seg.get("text") or "").strip()
             if not t:
@@ -239,11 +322,95 @@ def main():
             if seg.get("no_speech_prob", 0.0) > 0.85:
                 continue
 
+            seg_start = round(float(seg.get("start", 0)), 2)
+            seg_end = round(float(seg.get("end", 0)), 2)
+
+            raw_words = seg.get("words", [])
+            seg_words = []
+
+            if raw_words:
+                for w in raw_words:
+                    w_text = w.get("word", "")
+                    w_start = round(float(w.get("start", seg_start)), 3)
+                    w_end = round(float(w.get("end", seg_end)), 3)
+                    w_prob = float(w.get("probability", 1.0))
+                    clean_w = w_text.lower().strip(junk_chars)
+
+                    is_hesitation = clean_w in HESITATION_WORDS or bool(HESITATION_PATTERN.match(clean_w))
+                    is_verbal = clean_w in VERBAL_FILLER_WORDS
+                    is_filler = is_hesitation or is_verbal
+                    filler_id = None
+                    tier = None
+
+                    if is_filler and (w_end - w_start) >= 0.18:
+                        filler_count += 1
+                        filler_id = f"filler-{filler_count}"
+                        tier = "hesitation" if is_hesitation else "verbal"
+                        detected_fillers.append({
+                            "id": filler_id,
+                            "word": w_text.strip(),
+                            "cleanWord": clean_w,
+                            "start": w_start,
+                            "end": w_end,
+                            "duration": round(w_end - w_start, 3),
+                            "tier": tier,
+                            "segmentId": valid_id,
+                            "confidence": round(w_prob, 2),
+                        })
+
+                    seg_words.append({
+                        "word": w_text,
+                        "start": w_start,
+                        "end": w_end,
+                        "isFiller": is_filler,
+                        "fillerId": filler_id,
+                        "tier": tier,
+                    })
+            else:
+                split_words = t.split()
+                if split_words:
+                    word_duration = (seg_end - seg_start) / max(1, len(split_words))
+                    for wi, sw in enumerate(split_words):
+                        clean_w = sw.lower().strip(junk_chars)
+                        w_start = round(seg_start + wi * word_duration, 3)
+                        w_end = round(w_start + word_duration, 3)
+                        is_hesitation = clean_w in HESITATION_WORDS or bool(HESITATION_PATTERN.match(clean_w))
+                        is_verbal = clean_w in VERBAL_FILLER_WORDS
+                        is_filler = is_hesitation or is_verbal
+                        filler_id = None
+                        tier = None
+
+                        if is_filler and (w_end - w_start) >= 0.18:
+                            filler_count += 1
+                            filler_id = f"filler-{filler_count}"
+                            tier = "hesitation" if is_hesitation else "verbal"
+                            detected_fillers.append({
+                                "id": filler_id,
+                                "word": sw.strip(),
+                                "cleanWord": clean_w,
+                                "start": w_start,
+                                "end": w_end,
+                                "duration": round(w_end - w_start, 3),
+                                "tier": tier,
+                                "segmentId": valid_id,
+                                "confidence": 0.9,
+                            })
+
+                        seg_words.append({
+                            "word": sw,
+                            "start": w_start,
+                            "end": w_end,
+                            "isFiller": is_filler,
+                            "fillerId": filler_id,
+                            "tier": tier,
+                        })
+
             formatted_segments.append({
                 "id": valid_id,
-                "start": round(float(seg.get("start", 0)), 2),
-                "end": round(float(seg.get("end", 0)), 2),
-                "text": t
+                "start": seg_start,
+                "end": seg_end,
+                "text": t,
+                "words": seg_words
             })
             valid_id += 1
 
@@ -254,6 +421,7 @@ def main():
             "success": True,
             "fullText": full_text,
             "segments": formatted_segments,
+            "fillerWords": detected_fillers,
             "language": detected_lang,
             "duration": formatted_segments[-1]["end"] if formatted_segments else 0
         }
@@ -261,7 +429,7 @@ def main():
         with open(output_path, "w", encoding="utf-8") as f:
             json.dump(output_data, f, ensure_ascii=False, indent=2)
 
-        report_progress(100, f"Transcription completed: {len(formatted_segments)} segments ({round(elapsed, 1)}s)!")
+        report_progress(100, f"Transcription completed: {len(formatted_segments)} segments, {len(detected_fillers)} filler words detected ({round(elapsed, 1)}s)!")
         print(f"RESULT_FILE:{output_path}", flush=True)
 
     except Exception as e:

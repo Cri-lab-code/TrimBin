@@ -22,7 +22,7 @@ export const EmptyDropzone: React.FC<EmptyDropzoneProps> = ({
       onDragLeave={onDragLeave}
       onDrop={onDrop}
       onClick={onClick}
-      className="relative z-20 w-full max-w-[620px] flex flex-col items-center justify-center cursor-pointer select-none group py-8 px-6 rounded-lg transition-all duration-300"
+      className="relative z-20 w-full max-w-[620px] flex flex-col items-center justify-center cursor-pointer select-none group py-8 px-6 rounded-lg transition-hardware"
     >
       {/* Large Direct Vector Icon (No Circle) */}
       <div className="relative flex flex-col items-center justify-center mb-2">

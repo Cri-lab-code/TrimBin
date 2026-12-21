@@ -213,7 +213,7 @@ export const VideoViewport: React.FC<VideoViewportProps> = ({
               />
             ) : (
               <div className="w-full h-full flex flex-col items-center justify-center text-amber-500/30 gap-1 bg-gradient-to-b from-[var(--film-leader-bg)] to-[var(--film-placeholder-deep)]">
-                <Film className="w-6 h-6 animate-pulse opacity-40" />
+                <Film className="w-6 h-6 opacity-40" />
                 <span className="text-[8px] font-mono font-bold text-amber-500/40">HEAD 00:00</span>
               </div>
             )}
@@ -265,7 +265,7 @@ export const VideoViewport: React.FC<VideoViewportProps> = ({
               />
             ) : (
               <div className="w-full h-full flex flex-col items-center justify-center text-amber-500/30 gap-1 bg-gradient-to-b from-[var(--film-leader-bg)] to-[var(--film-placeholder-deep)]">
-                <Film className="w-6 h-6 animate-pulse opacity-40" />
+                <Film className="w-6 h-6 opacity-40" />
                 <span className="text-[8px] font-mono font-bold text-amber-500/40">TAIL END</span>
               </div>
             )}
